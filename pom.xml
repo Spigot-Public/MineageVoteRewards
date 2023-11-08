@@ -6,7 +6,7 @@
 
     <groupId>com.swifteh</groupId>
     <artifactId>MineageVoteRewards</artifactId>
-    <version>1.4.1</version>
+    <version>1.0.0</version>
     <build>
         <plugins>
             <plugin>

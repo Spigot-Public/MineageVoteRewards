@@ -1,7 +1,8 @@
-#  MineageVoteRewards v1.4.0
-#  Updated by KamikazeJAM (Mineage)
-
-#  settings section
+################################
+#
+#   MineageVoteRewards v1.0.0
+#
+################################
 
 #  onlineonly - Only delivers rewards when the player is online.  If they are offline it will wait and deliver when they next join the server!
 #  luckyvote - Enables the lucky voting section, this allows voters to have a random chance to receive additional rewards when they vote.
@@ -26,17 +27,36 @@
 #  dbName - Database name for MySQL.
 #  dbPrefix - Database table prefix.
 
+
+#  Available formatting codes for messages:
+#  {service} {servicename} {SERVICE} = service name
+#  {username} {player} {name} = player username
+#  {votes} = current vote total
+#  & = Colour Symbol to enter manual colours / control codes
+#  {AQUA} {BLACK} {BLUE} {DARK_AQUA} {DARK_BLUE}
+#  {DARK_GRAY} {DARK_GREEN} {DARK_PURPLE} {DARK_RED} {GOLD}
+#  {GRAY} {GREEN} {LIGHT_PURPLE} {RED} {WHITE} {YELLOW} {BOLD}
+#  {ITALIC} {UNDERLINE} {STRIKETHROUGH} {STRIKE}
+#  {STRIKETHROUGH} {MAGIC} {RESET}
+
+
+#  Additional formatting codes for below:
+#  {TOTAL} = vote total - used for /rewards
+#  {REWARD} = current rewardmessage as specified in the cumulative reward section - used for /rewards
+#  {POSITION} = current rank - used for /votetop
+#  {username} = player name - used for /votetop
+
 settings:
-  onlineonly: true
-  luckyvote: false
+  onlineonly: false
+  luckyvote: true
   permvote: false
-  cumulative: false
+  cumulative: true
   broadcastqueue: true
   broadcastrecent: true
   broadcastoffline: false
   votecommand: true
   rewardcommand: false
-  joinmessage: true
+  joinmessage: false
   voteremind: false
   remindseconds: 300
   ratelimit: 10
@@ -47,108 +67,116 @@ settings:
   dbPort: 3306
   dbUser: 'root'
   dbPass: ''
-  dbName: 'GAL'
+  dbName: 'MineageVoteRewards'
   dbPrefix: ''
 
-#  services section (default is used if service doesn't exist)
-#  The example below would give 5 diamonds per vote.
 
+#  The reward(s) are given based on per vote every time you vote.
 services:
   default:
-    broadcast: '{GREEN}{username} {GOLD}has voted @ {GREEN}{service} {GOLD}and received {GREEN}5 Diamonds!'
-    playermessage: '{GREEN}Thanks for voting at {AQUA}{service}!'
-    commands: 
-    - '/give {username} 264 5'
-  MC-Index:
-    broadcast: '{GREEN}{username} {GOLD}has voted @ {GREEN}MC-Index.com {GOLD}and received {GREEN}10 Diamonds!'
-    playermessage: '{GREEN}Thanks for voting at {AQUA}{service}!'
-    commands: 
-    - '/give {username} 264 5'
+    broadcast: '&8[&3Vote&8] &a{username} &fhas voted and got $250, ⛁3 & 1 Vote Key'
+    playermessage: '&8[&3!&8] &aThanks for voting at {service}'
+    commands:
+      - '/eco give {username} 250'
+      - '/crate give virtual votecrate 1 {username}'
+      - '/mobcoins add {username} 3'
 
-#  luckyvotes section
-#  The example below would give a 1 in 10 chance of a voter receiving an extra $1000, and a 1 in 50 chance of an extra $1000 and 100XP.
 
+#  The reward(s) are given based on chance using percentage as stated.
 luckyvotes:
-  '10':
-    broadcast: '{GREEN}{username} {GOLD}was lucky and received an {GREEN}extra $1000!'
-    playermessage: '{GREEN}You were lucky and received an extra $1000!'
-    commands:
-    - '/eco give {username} 1000'
   '50':
-    broadcast: '{GREEN}{username} {GOLD}was super lucky and received an {GREEN}extra 100 XP and $1000!'
-    playermessage: '{GREEN}You were super lucky and received an {GREEN}extra 100 XP and $1000!'
+    broadcast: '&8[&3Vote&8] &a{username} &fwas lucky and won 2 XP Levels & $2,000'
+    playermessage: '&8[&3!&8] &aYou were lucky and received 2 XP Levels & $2,000'
     commands:
-    - '/xp give {username} 100'
-    - '/eco give {username} 1000'
+      - '/xp give {username} 16'
+      - '/eco give {username} 2000'
+  '100':
+    broadcast: '&8[&3Vote&8] &a{username} &fwas super lucky and won 4 XP Levels & $6,000'
+    playermessage: '&8[&3!&8] &aYou were super lucky and received 4 XP Levels & $6,000'
+    commands:
+      - '/xp give {username} 40'
+      - '/eco give {username} 6000'
+  '300':
+    broadcast: '&8[&3Vote&8] &a{username} &fwas super lucky and won 20 XP Levels & $10,000'
+    playermessage: '&8[&3!&8] &aYou were super lucky and received 20 XP Levels & $10,000'
+    commands:
+      - '/xp give {username} 550'
+      - '/eco give {username} 10000'
+  '400':
+    broadcast: '&8[&3Vote&8] &a{username} &fwas super lucky and won 1 Lucky Key & $15,000'
+    playermessage: '&8[&3!&8] &aYou were super lucky and received 1 Lucky Key & $15,000'
+    commands:
+      - '/eco give {username} 15000'
+      - '/crate give virtual luckycrate 1 {username}'
+  '800':
+    broadcast: '&8[&3Vote&8] &a{username} &fwas extremely lucky and won 1 Creeper Spawner'
+    playermessage: '&8[&3!&8] &aYou were extremely lucky and received 1 Creeper Spawner'
+    commands:
+      - '/ss give {username} creeper 1'
 
-#  permission reward section
-#  This example would give players with the permission node "mineagevoterewards.double" 10 Diamonds instead of their regular reward.
 
+#  The reward(s) are given twice based on per vote every time you vote. Permission: mineagevoterewards.double
 perms:
   double:
-    broadcast: '{GREEN}{username} {GOLD}has voted @ {GREEN}{service} {GOLD}and received {GREEN}10 Diamonds!'
-    playermessage: '{GREEN}Thanks for voting at {AQUA}{service}!'
-    commands: 
-    - '/give {username} 264 10'
+    broadcast: '&8[&3Vote&8] &a{username} &fhas voted and got $500, ⛁6 & 2 Vote Keys'
+    playermessage: '&8[&3!&8] &aThanks for voting at {service}'
+    commands:
+      - '/eco give {username} 500'
+      - '/crate give virtual votecrate 2 {username}'
+      - '/mobcoins add {username} 6'
 
-#  cumulative reward section
-#  This example would give players 20 Diamonds once they have reached a total of 10 votes.
 
+#  The reward(s) are given based on the amount of times you have voted as stated.
 cumulative:
+  '5':
+    broadcast: '&8[&3Vote&8] &a{username} &fhas voted a total of 5 times and got $5,000'
+    playermessage: '&8[&3!&8] &aThanks for voting 5 times'
+    rewardmessage: ''
+    commands:
+      - '/eco give {username} 5000'
   '10':
-    broadcast: '{GREEN}{username} {GOLD}has voted a total of {YELLOW}10 times {GOLD}and received {GREEN}20 Diamonds!'
-    playermessage: '{GREEN}Thanks for voting {AQUA}10 times!'
-    rewardmessage: '20x Diamond'
-    commands: 
-    - '/give {username} 264 20'
+    broadcast: '&8[&3Vote&8] &a{username} &fhas voted a total of 10 times and got $10,000'
+    playermessage: '&8[&3!&8] &aThanks for voting 10 times'
+    rewardmessage: ''
+    commands:
+      - '/eco give {username} 10000'
+  '15':
+    broadcast: '&8[&3Vote&8] &a{username} &fhas voted a total of 15 times and got 1 Cow Spawner'
+    playermessage: '&8[&3!&8] &aThanks for voting 15 times'
+    rewardmessage: ''
+    commands:
+      - '/ss give {username} cow 1'
 
-#  blocked - a list of worlds where rewards should be disabled, they will remain queued until the player is in an allowed world.
 
+#  This will disable rewards from being given in a specific world and players will be given them when they leave these worlds.
 blocked:
-- world_blocked
+  - world_blocked
 
-#  Available formatting codes for messages:
-
-#  {service} {servicename} {SERVICE} = service name
-#  {username} {player} {name} = player username
-#  {votes} = current vote total
-#  & = Colour Symbol to enter manual colours / control codes
-#  {AQUA} {BLACK} {BLUE} {DARK_AQUA} {DARK_BLUE}
-#  {DARK_GRAY} {DARK_GREEN} {DARK_PURPLE} {DARK_RED} {GOLD}
-#  {GRAY} {GREEN} {LIGHT_PURPLE} {RED} {WHITE} {YELLOW} {BOLD}
-#  {ITALIC} {UNDERLINE} {STRIKETHROUGH} {STRIKE} 
-#  {STRIKETHROUGH} {MAGIC} {RESET}
 
 votemessage:
-- '{GOLD}-----------------------------------------------------'
-- 'Vote for us every day for in game rewards and extras'
-- '{GOLD}-----------------------------------------------------'
-- '{AQUA}You currently have {GREEN}{votes} Votes'
+  - '&8&m--------------------------------'
+  - '                   &8&l[&3&lMineage&6&lPvP&8&l]               '
+  - '&8&m--------------------------------'
+  - '&6Link #1 &fN/A'
+  - '&6Link #2 &fN/A'
+  - '&6Link #3 &fN/A'
+  - '&8&l&m------------------------------'
+  - '&c&l[!] &fYou have &a{votes} &fVotes'
 
 remindmessage:
-- '{GOLD}-----------------------------------------------------'
-- 'You have not voted recently, please vote to support the server'
-- '{GOLD}-----------------------------------------------------'
-- '{AQUA}You currently have {GREEN}{votes} Votes'
+  - '&8[&3Mineage&6PvP&8] &fVote for us every day for in game rewards and extras'
 
 joinmessage:
-- '{GOLD}-----------------------------------------------------'
-- 'Vote for us every day for in game rewards and extras'
-- '{GOLD}-----------------------------------------------------'
-- '{AQUA}You currently have {GREEN}{votes} Votes'
+  - '&8[&3Mineage&6PvP&8] &fVote for us every day for in game rewards and extras'
+  - '&8&l&m-------------------------------------------------'
+  - '&c&l[!] &fYou have &a{votes} &fVotes'
 
-#  Additional formatting codes for below:
 
-#  {TOTAL} = vote total - used for /rewards
-#  {REWARD} = current rewardmessage as specified in the cumulative reward section - used for /rewards
-#  {POSITION} = current rank - used for /votetop
-#  {username} = player name - used for /votetop
-
-rewardformat: '{GREEN}{TOTAL} Votes {GRAY}- {AQUA}{REWARD}'
-votetopformat: '{POSITION}. {GREEN}{username} - {WHITE}{TOTAL}'
-rewardheader: 
-- '{GOLD}---------------- {WHITE}[ {DARK_AQUA}Rewards{WHITE} ] {GOLD}----------------'
-votetopheader: 
-- '{GOLD}---------------- {WHITE}[ {DARK_AQUA}Top Voters{WHITE} ] {GOLD}----------------'
-rewardfooter: 
-- '{AQUA}You currently have {GREEN}{votes} Votes'
+rewardformat: '&a{TOTAL} Votes &7- &b{REWARD}'
+votetopformat: '&8&l{POSITION}.{RED}{username}: {WHITE}{TOTAL}'
+rewardheader:
+  - '&8&l&m-------------------------------------------------'
+votetopheader:
+  - '&8---------------- &8[&3TopVoters&8] &8----------------'
+rewardfooter:
+  - '&fYou currently have &a{votes} &fVotes'
