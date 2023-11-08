@@ -1,0 +1,26 @@
+name: MineageVoteRewards
+author: KamikazeJAM
+version: 1.4.0
+main: dev.mineage.voterewards.VoteRewards
+commands:
+  mineagevoterewards:
+    description: Admin commands
+  fakevote:
+    description: Send a fake vote with optional service name
+  vote:
+    description: Show voting information
+  votetop:
+    aliases: [topvotes]
+    description: Show a list of the top voters
+  rewards:
+    description: Show a list of the cumulative rewards
+permissions:
+  mineagevoterewards.admin:
+    description: Allows you to use all commands
+    default: false
+  mineagevoterewards.noremind:
+    description: Exclude from vote reminder
+    default: false
+  mineagevoterewards.top:
+    description: Allows you to use /votetop
+    default: true
