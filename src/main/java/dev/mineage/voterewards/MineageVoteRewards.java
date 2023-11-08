@@ -124,12 +124,6 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
             });
         }
 
-        try {
-            Metrics metrics = new Metrics(this);
-            metrics.start();
-        } catch (IOException var2) {
-        }
-
         this.log.info(this.getDescription().getFullName() + " Enabled");
     }
 
