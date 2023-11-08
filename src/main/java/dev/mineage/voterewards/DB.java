@@ -107,7 +107,7 @@ public final class DB {
         this.log.severe("SQL connection failed.  Please check your");
         this.log.severe("database configuration in config.yml");
         this.log.severe("");
-        this.log.severe("Type \"/gal reload\" to reload the config");
+        this.log.severe("Type \"/mineagevoterewards reload\" to reload the config");
         this.log.severe("############################################");
         return false;
     }
@@ -276,8 +276,8 @@ public final class DB {
         }
     }
 
-    public ListMultimap<VoteType, GALReward> getQueuedVotes() {
-        ListMultimap<VoteType, GALReward> queuedVotes = ArrayListMultimap.create();
+    public ListMultimap<VoteType, MineageReward> getQueuedVotes() {
+        ListMultimap<VoteType, MineageReward> queuedVotes = ArrayListMultimap.create();
         Connection connection = this.getConnection();
         if (connection == null) {
             return queuedVotes;
@@ -296,7 +296,7 @@ public final class DB {
                     vote.setServiceName(service);
                     vote.setAddress(ip);
                     vote.setTimeStamp(time);
-                    queuedVotes.put(VoteType.NORMAL, new GALReward(VoteType.NORMAL, service, vote, true));
+                    queuedVotes.put(VoteType.NORMAL, new MineageReward(VoteType.NORMAL, service, vote, true));
                 }
 
                 rs.close();

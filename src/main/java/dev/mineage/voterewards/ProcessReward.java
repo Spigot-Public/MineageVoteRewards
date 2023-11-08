@@ -1,6 +1,5 @@
 package dev.mineage.voterewards;
 
-import com.vexsoftware.votifier.model.Vote;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 
@@ -14,10 +13,10 @@ public class ProcessReward extends BukkitRunnable {
     private final MineageVoteRewards plugin;
     private final Logger log;
     private final SecureRandom random = new SecureRandom();
-    private final GALReward reward;
+    private final MineageReward reward;
     private final int votetotal;
 
-    public ProcessReward(MineageVoteRewards plugin, GALReward reward, int votetotal) {
+    public ProcessReward(MineageVoteRewards plugin, MineageReward reward, int votetotal) {
         this.plugin = plugin;
         this.reward = reward;
         this.log = plugin.log;
@@ -32,7 +31,7 @@ public class ProcessReward extends BukkitRunnable {
                 username = player.getName();
             }
 
-            GALVote vote = null;
+            MineageVote vote = null;
             int lucky = 0;
             boolean isFakeVote = this.reward.vote.getAddress().equals("fakeVote.local");
             if (isFakeVote) {
@@ -49,24 +48,23 @@ public class ProcessReward extends BukkitRunnable {
 
             String luckyString;
             String luckString;
-            GALVote gVote;
+            MineageVote gVote;
             Iterator var21;
             switch (this.reward.type.ordinal()) {
                 case 1:
                 case 3:
-                    //GALVote gVote;
                     Iterator var8;
                     if (this.plugin.luckyVote && isFakeVote && lucky > 0) {
                         luckyString = String.valueOf(lucky);
-                        var8 = this.plugin.galVote.get(VoteType.LUCKY).iterator();
+                        var8 = this.plugin.mineageVote.get(VoteType.LUCKY).iterator();
 
                         while (var8.hasNext()) {
-                            gVote = (GALVote) var8.next();
+                            gVote = (MineageVote) var8.next();
 
                             try {
                                 if (lucky == Integer.parseInt(gVote.key)) {
                                     this.log.info("Player: " + username + " was lucky with number " + luckyString);
-                                    (new ProcessReward(this.plugin, new GALReward(VoteType.LUCKY, luckyString, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
+                                    (new ProcessReward(this.plugin, new MineageReward(VoteType.LUCKY, luckyString, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
                                     break;
                                 }
                             } catch (NumberFormatException var15) {
@@ -74,10 +72,10 @@ public class ProcessReward extends BukkitRunnable {
                         }
                     } else if (this.plugin.luckyVote && player != null) {
                         int luckiest = 0;
-                        var8 = this.plugin.galVote.get(VoteType.LUCKY).iterator();
+                        var8 = this.plugin.mineageVote.get(VoteType.LUCKY).iterator();
 
                         while (var8.hasNext()) {
-                            gVote = (GALVote) var8.next();
+                            gVote = (MineageVote) var8.next();
                             boolean var9 = false;
 
                             int l;
@@ -94,16 +92,15 @@ public class ProcessReward extends BukkitRunnable {
 
                         if (luckiest > 0) {
                             luckString = String.valueOf(luckiest);
-                            Iterator var25 = this.plugin.galVote.get(VoteType.LUCKY).iterator();
+                            Iterator var25 = this.plugin.mineageVote.get(VoteType.LUCKY).iterator();
 
                             while (var25.hasNext()) {
-                                /*GALVote */
-                                gVote = (GALVote) var25.next();
+                                gVote = (MineageVote) var25.next();
 
                                 try {
                                     if (luckiest == Integer.parseInt(gVote.key)) {
                                         this.log.info("Player: " + username + " was lucky with number " + luckString);
-                                        (new ProcessReward(this.plugin, new GALReward(VoteType.LUCKY, luckString, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
+                                        (new ProcessReward(this.plugin, new MineageReward(VoteType.LUCKY, luckString, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
                                         break;
                                     }
                                 } catch (NumberFormatException var13) {
@@ -113,14 +110,14 @@ public class ProcessReward extends BukkitRunnable {
                     }
 
                     if (this.plugin.cumulativeVote) {
-                        var21 = this.plugin.galVote.get(VoteType.CUMULATIVE).iterator();
+                        var21 = this.plugin.mineageVote.get(VoteType.CUMULATIVE).iterator();
 
                         while (var21.hasNext()) {
-                            gVote = (GALVote) var21.next();
+                            gVote = (MineageVote) var21.next();
 
                             try {
                                 if (this.votetotal == Integer.parseInt(gVote.key)) {
-                                    (new ProcessReward(this.plugin, new GALReward(VoteType.CUMULATIVE, gVote.key, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
+                                    (new ProcessReward(this.plugin, new MineageReward(VoteType.CUMULATIVE, gVote.key, this.reward.vote, false), this.votetotal)).runTaskAsynchronously(this.plugin);
                                     if (player != null) {
                                         this.log.info("Player: " + username + " has voted " + this.votetotal + " times");
                                     } else {
@@ -137,10 +134,10 @@ public class ProcessReward extends BukkitRunnable {
 
             switch (this.reward.type.ordinal()) {
                 case 1:
-                    var21 = this.plugin.galVote.get(VoteType.NORMAL).iterator();
+                    var21 = this.plugin.mineageVote.get(VoteType.NORMAL).iterator();
 
                     while (var21.hasNext()) {
-                        gVote = (GALVote) var21.next();
+                        gVote = (MineageVote) var21.next();
                         if (this.reward.key.equalsIgnoreCase(gVote.key)) {
                             vote = gVote;
                             break;
@@ -148,10 +145,10 @@ public class ProcessReward extends BukkitRunnable {
                     }
 
                     if (vote == null) {
-                        var21 = this.plugin.galVote.get(VoteType.NORMAL).iterator();
+                        var21 = this.plugin.mineageVote.get(VoteType.NORMAL).iterator();
 
                         while (var21.hasNext()) {
-                            gVote = (GALVote) var21.next();
+                            gVote = (MineageVote) var21.next();
                             if (gVote.key.equalsIgnoreCase("default")) {
                                 vote = gVote;
                                 break;
@@ -164,10 +161,10 @@ public class ProcessReward extends BukkitRunnable {
                     }
                     break;
                 case 2:
-                    var21 = this.plugin.galVote.get(VoteType.LUCKY).iterator();
+                    var21 = this.plugin.mineageVote.get(VoteType.LUCKY).iterator();
 
                     while (var21.hasNext()) {
-                        gVote = (GALVote) var21.next();
+                        gVote = (MineageVote) var21.next();
                         if (this.reward.key.equals(gVote.key)) {
                             vote = gVote;
                             break;
@@ -179,10 +176,10 @@ public class ProcessReward extends BukkitRunnable {
                     }
                     break;
                 case 3:
-                    var21 = this.plugin.galVote.get(VoteType.PERMISSION).iterator();
+                    var21 = this.plugin.mineageVote.get(VoteType.PERMISSION).iterator();
 
                     while (var21.hasNext()) {
-                        gVote = (GALVote) var21.next();
+                        gVote = (MineageVote) var21.next();
                         if (this.reward.key.equalsIgnoreCase(gVote.key)) {
                             vote = gVote;
                             break;
@@ -194,10 +191,10 @@ public class ProcessReward extends BukkitRunnable {
                     }
                     break;
                 case 4:
-                    var21 = this.plugin.galVote.get(VoteType.CUMULATIVE).iterator();
+                    var21 = this.plugin.mineageVote.get(VoteType.CUMULATIVE).iterator();
 
                     while (var21.hasNext()) {
-                        gVote = (GALVote) var21.next();
+                        gVote = (MineageVote) var21.next();
                         if (this.reward.key.equals(gVote.key)) {
                             vote = gVote;
                             break;
@@ -223,7 +220,7 @@ public class ProcessReward extends BukkitRunnable {
                 commands.add(this.plugin.formatMessage(command, this.reward.vote));
             }
 
-            final RewardEvent event = new RewardEvent(this.reward.type, new GALVote(this.reward.key, luckyString, luckString, commands));
+            final RewardEvent event = new RewardEvent(this.reward.type, new MineageVote(this.reward.key, luckyString, luckString, commands));
             this.plugin.getServer().getScheduler().runTask(this.plugin, new Runnable() {
                 public void run() {
                     ProcessReward.this.plugin.getServer().getPluginManager().callEvent(event);

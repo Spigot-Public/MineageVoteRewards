@@ -15,7 +15,7 @@ public class RewardEvent extends Event implements Cancellable {
     private List<String> commands;
     private final String key;
 
-    public RewardEvent(VoteType type, GALVote vote) {
+    public RewardEvent(VoteType type, MineageVote vote) {
         this.type = type;
         this.message = vote.message;
         this.broadcast = vote.broadcast;
@@ -71,8 +71,8 @@ public class RewardEvent extends Event implements Cancellable {
         return handlers;
     }
 
-    public GALVote getVote() {
-        return new GALVote(this.key, this.message, this.broadcast, this.commands);
+    public MineageVote getVote() {
+        return new MineageVote(this.key, this.message, this.broadcast, this.commands);
     }
 }
 

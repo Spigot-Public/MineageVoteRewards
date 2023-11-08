@@ -39,7 +39,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
     public static MineageVoteRewards p;
     public MineageVoteRewards plugin;
     public YamlConfiguration config;
-    public ListMultimap<Object, Object> galVote = Multimaps.synchronizedListMultimap(ArrayListMultimap.create());
+    public ListMultimap<Object, Object> mineageVote = Multimaps.synchronizedListMultimap(ArrayListMultimap.create());
     public ListMultimap<Object, Object> queuedVotes = Multimaps.synchronizedListMultimap(ArrayListMultimap.create());
     public BlockingQueue<Vote> sqlList = new LinkedBlockingQueue();
     public ConcurrentMap<String, Integer> voteTotals = new ConcurrentHashMap();
@@ -183,7 +183,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     public int processQueue(final String name) {
-        List<GALReward> playerQueue = new ArrayList();
+        List<MineageReward> playerQueue = new ArrayList();
         ListMultimap var3 = this.queuedVotes;
         synchronized (this.queuedVotes) {
             Iterator i = this.queuedVotes.entries().iterator();
@@ -193,7 +193,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                     break;
                 }
 
-                Entry<VoteType, GALReward> entry = (Entry) i.next();
+                Entry<VoteType, MineageReward> entry = (Entry) i.next();
                 if (entry.getValue().vote.getUsername().equalsIgnoreCase(name)) {
                     this.processVote(entry.getValue().vote, true);
                     playerQueue.add(entry.getValue());
@@ -217,7 +217,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     public void reload() {
-        this.galVote.clear();
+        this.mineageVote.clear();
         this.voteMessage.clear();
         this.remindMessage.clear();
         this.joinMessage.clear();
@@ -267,7 +267,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
             this.log.severe("Invalid config.yml, please check for errors");
             this.log.severe("at http://yaml-online-parser.appspot.com/");
             this.log.severe("");
-            this.log.severe("Type \"/gal reload\" to reload the config");
+            this.log.severe("Type \"/mineagevoterewards reload\" to reload the config");
             this.log.severe("############################################");
         }
 
@@ -311,7 +311,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                 String serviceName = (String) i.next();
                 ConfigurationSection serviceConfig = cs.getConfigurationSection(serviceName);
                 if (serviceConfig != null) {
-                    this.galVote.put(VoteType.NORMAL, new GALVote(serviceName, serviceConfig.getString("playermessage", ""), serviceConfig.getString("broadcast", ""), serviceConfig.getStringList("commands")));
+                    this.mineageVote.put(VoteType.NORMAL, new MineageVote(serviceName, serviceConfig.getString("playermessage", ""), serviceConfig.getString("broadcast", ""), serviceConfig.getStringList("commands")));
                 }
             }
         }
@@ -329,7 +329,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                     permName = (String) i.next();
                     permConfig = ps.getConfigurationSection(permName);
                     if (permConfig != null) {
-                        this.galVote.put(VoteType.LUCKY, new GALVote(permName, permConfig.getString("playermessage", ""), permConfig.getString("broadcast", ""), permConfig.getStringList("commands")));
+                        this.mineageVote.put(VoteType.LUCKY, new MineageVote(permName, permConfig.getString("playermessage", ""), permConfig.getString("broadcast", ""), permConfig.getStringList("commands")));
                     }
                 }
             }
@@ -344,7 +344,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                 permConfig = ps.getConfigurationSection(permName);
                 if (permConfig != null) {
                     permName = permName.toLowerCase();
-                    this.galVote.put(VoteType.PERMISSION, new GALVote(permName, permConfig.getString("playermessage", ""), permConfig.getString("broadcast", ""), permConfig.getStringList("commands")));
+                    this.mineageVote.put(VoteType.PERMISSION, new MineageVote(permName, permConfig.getString("playermessage", ""), permConfig.getString("broadcast", ""), permConfig.getStringList("commands")));
                 }
             }
         }
@@ -357,7 +357,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                 String totalName = (String) i2.next();
                 ConfigurationSection totalConfig = total.getConfigurationSection(totalName);
                 if (totalConfig != null) {
-                    this.galVote.put(VoteType.CUMULATIVE, new GALVote(totalName, totalConfig.getString("playermessage", ""), totalConfig.getString("broadcast", ""), totalConfig.getStringList("commands")));
+                    this.mineageVote.put(VoteType.CUMULATIVE, new MineageVote(totalName, totalConfig.getString("playermessage", ""), totalConfig.getString("broadcast", ""), totalConfig.getStringList("commands")));
                     this.rewardMessages.put(totalName, totalConfig.getString("rewardmessage"));
                 }
             }
@@ -463,7 +463,7 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
 
         if (!this.onlineOnly && exactPlayer == null) {
             this.log.info("Vote received on " + serviceName + " for Offline Player: " + playerName + ". Trying anyway.");
-            this.processReward(new GALReward(VoteType.NORMAL, serviceName, vote, queued));
+            this.processReward(new MineageReward(VoteType.NORMAL, serviceName, vote, queued));
         } else if (exactPlayer == null) {
             this.log.info("Vote received on " + serviceName + " for Offline Player: " + playerName + ". Adding to Queue for later");
             this.addToQueue(vote);
@@ -474,24 +474,24 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                 this.addToQueue(vote);
             } else {
                 if (this.permVote) {
-                    Iterator var7 = this.galVote.get(VoteType.PERMISSION).iterator();
+                    Iterator var7 = this.mineageVote.get(VoteType.PERMISSION).iterator();
 
                     while (var7.hasNext()) {
-                        GALVote gVote = (GALVote) var7.next();
-                        if (exactPlayer.hasPermission("gal." + gVote.key)) {
-                            this.processReward(new GALReward(VoteType.PERMISSION, gVote.key, vote, queued));
-                            this.log.info("Player: " + exactPlayer.getName() + " has permission: gal." + gVote.key);
+                        MineageVote gVote = (MineageVote) var7.next();
+                        if (exactPlayer.hasPermission("mineagevoterewards." + gVote.key)) {
+                            this.processReward(new MineageReward(VoteType.PERMISSION, gVote.key, vote, queued));
+                            this.log.info("Player: " + exactPlayer.getName() + " has permission: mineagevoterewards." + gVote.key);
                             return;
                         }
                     }
                 }
 
-                this.processReward(new GALReward(VoteType.NORMAL, serviceName, vote, queued));
+                this.processReward(new MineageReward(VoteType.NORMAL, serviceName, vote, queued));
             }
         }
     }
 
-    public void processReward(GALReward reward) {
+    public void processReward(MineageReward reward) {
         String username = reward.vote.getUsername();
         int votetotal = 0;
         if (this.plugin.voteTotals.containsKey(username.toLowerCase())) {
@@ -523,14 +523,14 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                 String time = vote.getTimeStamp();
                 String ip = vote.getAddress();
                 MineageVoteRewards.this.plugin.db.modifyQuery("INSERT INTO `" + MineageVoteRewards.this.plugin.dbPrefix + "GALQueue` (`IGN`,`service`,`timestamp`,`ip`) VALUES ('" + player + "','" + service + "','" + time + "','" + ip + "');");
-                MineageVoteRewards.this.plugin.queuedVotes.put(VoteType.NORMAL, new GALReward(VoteType.NORMAL, service, vote, true));
+                MineageVoteRewards.this.plugin.queuedVotes.put(VoteType.NORMAL, new MineageReward(VoteType.NORMAL, service, vote, true));
                 if (MineageVoteRewards.this.plugin.broadcastOffline) {
-                    GALVote qVote = null;
-                    Iterator var7 = MineageVoteRewards.this.plugin.galVote.get(VoteType.NORMAL).iterator();
+                    MineageVote qVote = null;
+                    Iterator var7 = MineageVoteRewards.this.plugin.mineageVote.get(VoteType.NORMAL).iterator();
 
-                    GALVote gVote;
+                    MineageVote gVote;
                     while (var7.hasNext()) {
-                        gVote = (GALVote) var7.next();
+                        gVote = (MineageVote) var7.next();
                         if (service.equalsIgnoreCase(gVote.key)) {
                             qVote = gVote;
                             break;
@@ -538,10 +538,10 @@ public class MineageVoteRewards extends JavaPlugin implements Listener {
                     }
 
                     if (qVote == null) {
-                        var7 = MineageVoteRewards.this.plugin.galVote.get(VoteType.NORMAL).iterator();
+                        var7 = MineageVoteRewards.this.plugin.mineageVote.get(VoteType.NORMAL).iterator();
 
                         while (var7.hasNext()) {
-                            gVote = (GALVote) var7.next();
+                            gVote = (MineageVote) var7.next();
                             if (gVote.key.equalsIgnoreCase("default")) {
                                 qVote = gVote;
                                 break;

@@ -36,14 +36,14 @@ public class VoteAPI {
         final String newUser = to.substring(0, Math.min(to.length(), 16));
         MineageVoteRewards.p.getServer().getScheduler().runTaskAsynchronously(MineageVoteRewards.p, new Runnable() {
             public void run() {
-                List<GALReward> playerQueue = new ArrayList();
+                List<MineageReward> playerQueue = new ArrayList();
                 ListMultimap var2 = MineageVoteRewards.p.queuedVotes;
                 Iterator i;
                 synchronized (MineageVoteRewards.p.queuedVotes) {
                     i = MineageVoteRewards.p.queuedVotes.entries().iterator();
 
                     while (i.hasNext()) {
-                        Entry<VoteType, GALReward> entry = (Entry) i.next();
+                        Entry<VoteType, MineageReward> entry = (Entry) i.next();
                         if (entry.getValue().vote.getUsername().equalsIgnoreCase(oldUser)) {
                             playerQueue.add(entry.getValue());
                             i.remove();
@@ -55,10 +55,10 @@ public class VoteAPI {
                 i = playerQueue.iterator();
 
                 while (i.hasNext()) {
-                    GALReward reward = (GALReward) i.next();
+                    MineageReward reward = (MineageReward) i.next();
                     Vote vote = reward.vote;
                     vote.setUsername(newUser);
-                    GALReward newReward = new GALReward(reward.type, vote.getServiceName(), vote, true);
+                    MineageReward newReward = new MineageReward(reward.type, vote.getServiceName(), vote, true);
                     MineageVoteRewards.p.db.modifyQuery("INSERT INTO `" + MineageVoteRewards.p.dbPrefix + "GALQueue` (`IGN`,`service`,`timestamp`,`ip`) VALUES ('" + newUser.toLowerCase() + "','" + vote.getServiceName() + "','" + vote.getTimeStamp() + "','" + vote.getAddress() + "');");
                     MineageVoteRewards.p.queuedVotes.put(newReward.type, newReward);
                 }

@@ -21,7 +21,7 @@ public class RewardTask extends BukkitRunnable {
     private final Player player;
     private String username = "";
 
-    public RewardTask(MineageVoteRewards plugin, GALVote vote, GALReward reward) {
+    public RewardTask(MineageVoteRewards plugin, MineageVote vote, MineageReward reward) {
         this.plugin = plugin;
         this.message = vote.message;
         this.broadcast = vote.broadcast;

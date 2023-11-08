@@ -85,10 +85,10 @@ public class Commands implements CommandExecutor {
                                             break;
                                         }
 
-                                        Entry<VoteType, GALReward> entry = (Entry) i.next();
+                                        Entry<VoteType, MineageReward> entry = (Entry) i.next();
                                         Vote vote = entry.getValue().vote;
                                         Commands.this.plugin.log.info("Forcing queued vote for " + vote.getUsername() + " on " + vote.getServiceName());
-                                        Commands.this.plugin.processReward(new GALReward(entry.getKey(), vote.getServiceName(), vote, false));
+                                        Commands.this.plugin.processReward(new MineageReward(entry.getKey(), vote.getServiceName(), vote, false));
                                         i.remove();
                                     }
                                 }
@@ -165,7 +165,7 @@ public class Commands implements CommandExecutor {
                             Iterator i2 = this.plugin.queuedVotes.entries().iterator();
 
                             while (i2.hasNext()) {
-                                Entry<VoteType, GALReward> entry = (Entry) i2.next();
+                                Entry<VoteType, MineageReward> entry = (Entry) i2.next();
                                 if (entry.getValue().vote.getUsername().equalsIgnoreCase(user)) {
                                     i2.remove();
                                 }
@@ -280,10 +280,10 @@ public class Commands implements CommandExecutor {
                     sender.sendMessage(this.plugin.formatMessage(arg1, sender));
                 }
 
-                var7 = this.plugin.galVote.get(VoteType.CUMULATIVE).iterator();
+                var7 = this.plugin.mineageVote.get(VoteType.CUMULATIVE).iterator();
 
                 while (var7.hasNext()) {
-                    GALVote gVote = (GALVote) var7.next();
+                    MineageVote gVote = (MineageVote) var7.next();
                     if (this.plugin.rewardMessages.containsKey(gVote.key)) {
                         arg3 = this.plugin.rewardFormat.replace("{TOTAL}", gVote.key).replace("{REWARD}", this.plugin.rewardMessages.get(gVote.key));
                         sender.sendMessage(this.plugin.formatMessage(arg3, sender));
