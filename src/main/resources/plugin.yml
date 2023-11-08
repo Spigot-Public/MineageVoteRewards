@@ -1,7 +1,7 @@
 name: MineageVoteRewards
 author: KamikazeJAM
 version: 1.0.0
-main: dev.mineage.voterewards.VoteRewards
+main: dev.mineage.voterewards.MineageVoteRewards
 commands:
   mineagevoterewards:
     description: Admin commands
