@@ -1,334 +1,277 @@
 package dev.mineage.voterewards;
 
-import com.google.common.collect.ListMultimap;
-import com.vexsoftware.votifier.model.Vote;
-import com.vexsoftware.votifier.model.VotifierEvent;
+import org.bukkit.ChatColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 
-import java.util.Iterator;
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Map.Entry;
 
 public class Commands implements CommandExecutor {
+    private static final String ADMIN = "mineagevoterewards.admin";
+    private static final String TOP = "mineagevoterewards.top";
+    private static final String ROOT = "/mineagevoterewards";
+    private static final String FAKE_USAGE = "/fakevote <player> [service] [lucky-number]";
+
     private final MineageVoteRewards plugin;
 
     public Commands(MineageVoteRewards plugin) {
         this.plugin = plugin;
     }
 
-    public boolean onCommand(final CommandSender sender, Command command, String label, String[] args) {
-        String cmdName = command.getName();
-        String arg1;
-        String arg3;
-        int votes;
-        String arg2;
-        if (cmdName.equalsIgnoreCase("mineagevoterewards")) {
-            arg1 = args.length > 0 ? args[0] : null;
-            arg2 = args.length > 1 ? args[1] : null;
-            arg3 = args.length > 2 ? args[2] : null;
-            if (arg1 == null) {
-                sender.sendMessage("- /mineagevoterewards reload | clearqueue | cleartotals | forcequeue | total <player> <total> | clear <player> | top [count] | votes <player> | broadcast <message>");
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        switch (command.getName().toLowerCase(Locale.ROOT)) {
+            case "mineagevoterewards":
+                return admin(sender, args);
+            case "fakevote":
+                return fakeVote(sender, args);
+            case "vote":
+                return showVoteMessage(sender);
+            case "rewards":
+                return showRewards(sender);
+            case "votetop":
+                if (!isAdmin(sender) && !sender.hasPermission(TOP)) return denied(sender);
+                voteTop(sender, 10);
                 return true;
-            } else if (arg1.equalsIgnoreCase("reload")) {
-                if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else {
-                    this.plugin.reload();
-                    sender.sendMessage("Reloaded " + this.plugin.getDescription().getFullName());
-                    this.plugin.log.info("Reloaded " + this.plugin.getDescription().getFullName());
-                    return true;
-                }
-            } else if (arg1.equalsIgnoreCase("cleartotals")) {
-                if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else {
-                    this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-                        public void run() {
-                            Commands.this.plugin.db.modifyQuery("DELETE FROM `" + Commands.this.plugin.dbPrefix + "GALTotals`;");
-                        }
-                    });
-                    this.plugin.voteTotals.clear();
-                    sender.sendMessage("Reset vote totals");
-                    return true;
-                }
-            } else if (arg1.equalsIgnoreCase("clearqueue")) {
-                if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else {
-                    this.plugin.queuedVotes.clear();
-                    this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-                        public void run() {
-                            Commands.this.plugin.db.modifyQuery("DELETE FROM `" + Commands.this.plugin.dbPrefix + "GALQueue`;");
-                        }
-                    });
-                    this.plugin.queuedVotes.clear();
-                    sender.sendMessage("Cleared vote queue");
-                    return true;
-                }
-            } else if (arg1.equalsIgnoreCase("forcequeue")) {
-                if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else {
-                    this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-                        public void run() {
-                            if (Commands.this.plugin.queuedVotes.isEmpty()) {
-                                sender.sendMessage("There are no queued votes!");
-                            } else {
-                                sender.sendMessage("Processing " + Commands.this.plugin.queuedVotes.size() + " votes...");
-                                synchronized (Commands.this.plugin.queuedVotes) {
-                                    Iterator<Entry<Object, Object>> i = Commands.this.plugin.queuedVotes.entries().iterator();
-
-                                    while (true) {
-                                        if (!i.hasNext()) {
-                                            break;
-                                        }
-
-                                        Entry<VoteType, MineageReward> entry = (Entry) i.next();
-                                        Vote vote = entry.getValue().vote;
-                                        Commands.this.plugin.log.info("Forcing queued vote for " + vote.getUsername() + " on " + vote.getServiceName());
-                                        Commands.this.plugin.processReward(new MineageReward(entry.getKey(), vote.getServiceName(), vote, false));
-                                        i.remove();
-                                    }
-                                }
-
-                                Commands.this.plugin.db.modifyQuery("DELETE FROM `" + Commands.this.plugin.dbPrefix + "GALQueue`;");
-                            }
-                        }
-                    });
-                    return true;
-                }
-            } else if (arg1.equalsIgnoreCase("top")) {
-                if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else {
-                    votes = 10;
-
-                    try {
-                        votes = arg2 == null ? 10 : Integer.parseInt(arg2);
-                    } catch (NumberFormatException var13) {
-                    }
-
-                    this.voteTop(sender, votes);
-                    return true;
-                }
-            } else {
-                final int i;
-                String user;
-                if (arg1.equalsIgnoreCase("total")) {
-                    if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                        return false;
-                    } else if (arg3 == null) {
-                        sender.sendMessage("- /mineagevoterewards total <player> <total>");
-                        return true;
-                    } else {
-                        user = arg2.replaceAll("[^a-zA-Z0-9_\\-]", "");
-                        user = user.substring(0, Math.min(user.length(), 16));
-                        boolean var22 = false;
-
-                        try {
-                            i = Integer.parseInt(arg3);
-                        } catch (NumberFormatException var14) {
-                            sender.sendMessage("- /mineagevoterewards total <player> <total>");
-                            return true;
-                        }
-
-                        final String userFinal = user;
-                        this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-                            public void run() {
-                                Commands.this.plugin.db.setVotes(userFinal, i, false);
-                            }
-                        });
-                        this.plugin.voteTotals.put(user.toLowerCase(), i);
-                        this.plugin.lastVoted.put(user.toLowerCase(), System.currentTimeMillis());
-                        sender.sendMessage("Setting " + user + "'s total votes to: " + i);
-                        return true;
-                    }
-                } else if (arg1.equalsIgnoreCase("clear")) {
-                    if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                        return false;
-                    } else if (arg2 == null) {
-                        sender.sendMessage("- /mineagevoterewards clear <player>");
-                        return true;
-                    } else {
-                        arg2 = arg2.replaceAll("[^a-zA-Z0-9_\\-]", "");
-                        user = arg2.substring(0, Math.min(arg2.length(), 16));
-                        final String userFinal = user;
-                        this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-                            public void run() {
-                                Commands.this.plugin.db.modifyQuery("DELETE FROM `" + Commands.this.plugin.dbPrefix + "GALQueue` WHERE LOWER(`IGN`) = '" + userFinal.toLowerCase() + "'");
-                            }
-                        });
-                        ListMultimap var21 = this.plugin.queuedVotes;
-                        synchronized (this.plugin.queuedVotes) {
-                            Iterator i2 = this.plugin.queuedVotes.entries().iterator();
-
-                            while (i2.hasNext()) {
-                                Entry<VoteType, MineageReward> entry = (Entry) i2.next();
-                                if (entry.getValue().vote.getUsername().equalsIgnoreCase(user)) {
-                                    i2.remove();
-                                }
-                            }
-                        }
-
-                        sender.sendMessage("Clearing " + user + "'s queued votes");
-                        return true;
-                    }
-                } else if (!arg1.equalsIgnoreCase("broadcast")) {
-                    if (arg1.equalsIgnoreCase("votes")) {
-                        if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                            return false;
-                        } else if (arg2 == null) {
-                            sender.sendMessage("- /mineagevoterewards votes <player>");
-                            return true;
-                        } else {
-                            votes = 0;
-                            if (this.plugin.voteTotals.containsKey(arg2.toLowerCase())) {
-                                votes = this.plugin.voteTotals.get(arg2.toLowerCase());
-                            }
-
-                            sender.sendMessage("Player: " + arg2 + " has " + votes + " votes");
-                            return true;
-                        }
-                    } else {
-                        sender.sendMessage("- /mineagevoterewards reload | clearqueue | cleartotals | total <player> <total> | clear <player> | top [count]");
-                        return true;
-                    }
-                } else if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
-                    return false;
-                } else if (args.length <= 1) {
-                    return false;
-                } else {
-                    StringBuilder sb = new StringBuilder();
-
-                    for (int j = 1; j < args.length; ++j) {
-                        sb.append(args[j]).append(" ");
-                    }
-
-                    this.plugin.getServer().broadcastMessage(this.plugin.formatMessage(sb.toString().trim()));
-                    return true;
-                }
-            }
-        } else if (cmdName.equalsIgnoreCase("fakevote")) {
-            if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin")) {
+            default:
                 return false;
-            } else {
-                arg1 = args.length > 0 ? args[0] : null;
-                arg2 = args.length > 1 ? args[1] : null;
-                arg3 = args.length > 2 ? args[2] : null;
-                if (arg1 == null) {
-                    sender.sendMessage("- /fakevote <player> [servicename] [luckynumber]");
-                    return true;
-                } else {
-                    votes = 0;
-                    if (arg3 != null) {
-                        try {
-                            votes = Integer.parseInt(arg3);
-                        } catch (NumberFormatException var15) {
-                        }
-                    }
-
-                    Vote fakeVote = new Vote();
-                    fakeVote.setUsername(arg1);
-                    StringBuilder service = new StringBuilder();
-                    service.append(arg2 == null ? "fakeVote" : arg2);
-                    if (arg3 != null) {
-                        service.append("|").append(votes);
-                    }
-
-                    fakeVote.setServiceName(service.toString());
-                    fakeVote.setAddress("fakeVote.local");
-                    fakeVote.setTimeStamp(String.valueOf(System.currentTimeMillis()));
-                    this.plugin.getServer().getPluginManager().callEvent(new VotifierEvent(fakeVote));
-                    sender.sendMessage("sent fake vote!");
-                    this.plugin.log.info("Sent fake vote: " + fakeVote);
-                    return true;
-                }
-            }
-        } else {
-            Iterator var7;
-            if (cmdName.equalsIgnoreCase("vote")) {
-                if (!this.plugin.voteCommand) {
-                    return false;
-                } else {
-                    var7 = this.plugin.voteMessage.iterator();
-
-                    while (var7.hasNext()) {
-                        arg1 = (String) var7.next();
-                        sender.sendMessage(this.plugin.formatMessage(arg1, sender));
-                    }
-
-                    return true;
-                }
-            } else if (!cmdName.equalsIgnoreCase("rewards")) {
-                if (cmdName.equalsIgnoreCase("votetop")) {
-                    if (!sender.isOp() && !sender.hasPermission("mineagevoterewards.admin") && !sender.hasPermission("mineagevoterewards.top")) {
-                        return false;
-                    } else {
-                        this.voteTop(sender, 10);
-                        return true;
-                    }
-                } else {
-                    return false;
-                }
-            } else if (this.plugin.rewardCommand && this.plugin.cumulativeVote) {
-                var7 = this.plugin.rewardHeader.iterator();
-
-                while (var7.hasNext()) {
-                    arg1 = (String) var7.next();
-                    sender.sendMessage(this.plugin.formatMessage(arg1, sender));
-                }
-
-                var7 = this.plugin.mineageVote.get(VoteType.CUMULATIVE).iterator();
-
-                while (var7.hasNext()) {
-                    MineageVote gVote = (MineageVote) var7.next();
-                    if (this.plugin.rewardMessages.containsKey(gVote.key)) {
-                        arg3 = this.plugin.rewardFormat.replace("{TOTAL}", gVote.key).replace("{REWARD}", this.plugin.rewardMessages.get(gVote.key));
-                        sender.sendMessage(this.plugin.formatMessage(arg3, sender));
-                    }
-                }
-
-                var7 = this.plugin.rewardFooter.iterator();
-
-                while (var7.hasNext()) {
-                    arg1 = (String) var7.next();
-                    sender.sendMessage(this.plugin.formatMessage(arg1, sender));
-                }
-
-                return true;
-            } else {
-                return false;
-            }
         }
     }
 
-    public void voteTop(final CommandSender sender, final int count) {
-        this.plugin.getServer().getScheduler().runTaskAsynchronously(this.plugin, new Runnable() {
-            public void run() {
-                int place = 1;
-                Map<String, Integer> votes = Commands.this.plugin.db.getVoteTop(count);
-                Iterator var4 = Commands.this.plugin.votetopHeader.iterator();
+    private boolean admin(CommandSender sender, String[] args) {
+        if (!isAdmin(sender)) return denied(sender);
+        if (args.length == 0) return usage(sender, plugin.language().text("admin-usage"));
 
-                while (var4.hasNext()) {
-                    String messagex = (String) var4.next();
-                    sender.sendMessage(Commands.this.plugin.formatMessage(messagex, sender));
-                }
+        switch (args[0].toLowerCase(Locale.ROOT)) {
+            case "reload":
+                if (args.length != 1) return usage(sender, ROOT + " reload");
+                plugin.reload(sender);
+                break;
+            case "cleartotals":
+                if (args.length != 1) return usage(sender, ROOT + " cleartotals");
+                plugin.resetTotals(sender);
+                break;
+            case "clearqueue":
+                if (args.length != 1) return usage(sender, ROOT + " clearqueue");
+                plugin.clearPending(sender, null);
+                break;
+            case "forcequeue":
+                if (args.length != 1) return usage(sender, ROOT + " forcequeue");
+                plugin.forcePending(sender);
+                break;
+            case "pending":
+                return pending(sender, args);
+            case "resolve":
+                return resolve(sender, args);
+            case "repair":
+                return repair(sender, args);
+            case "total":
+                return changeTotal(sender, args);
+            case "clear":
+                return clear(sender, args);
+            case "top":
+                return top(sender, args);
+            case "votes":
+                return votes(sender, args);
+            case "broadcast":
+                if (args.length < 2) return usage(sender, ROOT + " broadcast <message>");
+                String message = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+                plugin.getServer().broadcastMessage(plugin.formatMessage(message));
+                break;
+            default:
+                return usage(sender, plugin.language().text("admin-usage"));
+        }
+        return true;
+    }
 
-                for (var4 = votes.entrySet().iterator(); var4.hasNext(); ++place) {
-                    Entry<String, Integer> entry = (Entry) var4.next();
-                    String user = entry.getKey();
-                    int total = entry.getValue();
-                    if (Commands.this.plugin.users.containsKey(user.toLowerCase())) {
-                        user = Commands.this.plugin.users.get(user.toLowerCase());
-                    }
+    private boolean pending(CommandSender sender, String[] args) {
+        if (args.length > 3) return usage(sender, plugin.language().text("pending.usage"));
+        String player = null;
+        String pageText = null;
+        if (args.length == 2 && args[1].matches("[+-]?[0-9]+")) {
+            pageText = args[1];
+        } else if (args.length > 1) {
+            player = MineageVoteRewards.playerName(args[1]);
+            if (player == null) return invalidPlayer(sender);
+            if (args.length == 3) pageText = args[2];
+        }
 
-                    String message = Commands.this.plugin.votetopFormat.replace("{POSITION}", String.valueOf(place)).replace("{TOTAL}", String.valueOf(total)).replace("{username}", user);
-                    sender.sendMessage(Commands.this.plugin.formatMessage(message));
-                }
+        Integer page = pageText == null ? Integer.valueOf(1) : integer(pageText, 1);
+        if (page == null) return languageMessage(sender, "pending.invalid-page");
+        plugin.listPending(sender, page, player);
+        return true;
+    }
 
+    private boolean resolve(CommandSender sender, String[] args) {
+        String command = plugin.language().text("resolve.usage");
+        if (args.length != 3 || args[1].isEmpty()) return usage(sender, command);
+
+        if (args[2].equalsIgnoreCase("retry")) {
+            plugin.resolve(sender, args[1], false);
+        } else if (args[2].equalsIgnoreCase("skip")) {
+            plugin.resolve(sender, args[1], true);
+        } else {
+            return usage(sender, command);
+        }
+        return true;
+    }
+
+    private boolean repair(CommandSender sender, String[] args) {
+        String commandUsage = plugin.language().text("repair.usage");
+        if (args.length < 3 || args[1].isEmpty()) return usage(sender, commandUsage);
+
+        if (args[2].equalsIgnoreCase("skip") && args.length == 3) {
+            plugin.repair(sender, args[1], null);
+            return true;
+        }
+        if (!args[2].equalsIgnoreCase("replace") || args.length < 4) return usage(sender, commandUsage);
+
+        String replacement = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
+        String trimmed = replacement.trim();
+        if (trimmed.startsWith("/")) trimmed = trimmed.substring(1).trim();
+        if (trimmed.isEmpty() || replacement.chars().anyMatch(Character::isISOControl)) {
+            return languageMessage(sender, "repair.invalid-command");
+        }
+        plugin.repair(sender, args[1], replacement);
+        return true;
+    }
+
+    private boolean changeTotal(CommandSender sender, String[] args) {
+        if (args.length != 3) return usage(sender, ROOT + " total <player> <total>");
+
+        String player = MineageVoteRewards.playerName(args[1]);
+        if (player == null) return invalidPlayer(sender);
+        Integer count = integer(args[2], 0);
+        if (count == null) return error(sender, "The vote total must be a nonnegative whole number.");
+
+        plugin.setTotal(sender, player, count);
+        return true;
+    }
+
+    private boolean clear(CommandSender sender, String[] args) {
+        if (args.length != 2) return usage(sender, ROOT + " clear <player>");
+
+        String player = MineageVoteRewards.playerName(args[1]);
+        if (player == null) return invalidPlayer(sender);
+        plugin.clearPending(sender, player);
+        return true;
+    }
+
+    private boolean votes(CommandSender sender, String[] args) {
+        if (args.length != 2) return usage(sender, ROOT + " votes <player>");
+
+        String player = MineageVoteRewards.playerName(args[1]);
+        if (player == null) return invalidPlayer(sender);
+        if (!plugin.isVoteStoreReady()) return languageMessage(sender, "storage-unavailable");
+        sender.sendMessage("Player: " + player + " has " + plugin.voteTotal(player) + " votes");
+        return true;
+    }
+
+    private boolean top(CommandSender sender, String[] args) {
+        if (args.length > 2) return usage(sender, ROOT + " top [count]");
+        Integer count = args.length == 2 ? integer(args[1], 1) : Integer.valueOf(10);
+        if (count == null) return error(sender, "The leaderboard count must be a positive whole number.");
+        voteTop(sender, count);
+        return true;
+    }
+
+    public void voteTop(CommandSender sender, int count) {
+        if (count > 0) plugin.showTop(sender, count);
+    }
+
+    private boolean fakeVote(CommandSender sender, String[] args) {
+        if (!isAdmin(sender)) return denied(sender);
+        if (args.length == 0 || args.length > 3) return usage(sender, FAKE_USAGE);
+
+        String player = MineageVoteRewards.playerName(args[0]);
+        if (player == null) return invalidPlayer(sender);
+        String service = args.length > 1 ? args[1] : "fakeVote";
+        if (VoteSettings.serviceKey(service).isEmpty()) return error(sender, "Enter a voting service name.");
+
+        int lucky = 0;
+        if (args.length == 3) {
+            Integer number = integer(args[2], 1);
+            if (number == null) return error(sender, "The lucky number must be a positive whole number.");
+
+            VoteSettings settings = plugin.settings();
+            if (settings == null) return loading(sender);
+            if (!settings.luckyVote || !settings.lucky.containsKey(number)) {
+                return error(sender, "The lucky number must match an enabled lucky reward.");
             }
-        });
+            lucky = number;
+        }
+
+        plugin.fakeVote(sender, player, service, lucky);
+        return true;
+    }
+
+    private boolean showVoteMessage(CommandSender sender) {
+        VoteSettings settings = plugin.settings();
+        if (settings == null) return loading(sender);
+        if (!settings.voteCommand) return error(sender, "The vote command is disabled.");
+
+        for (String line : settings.voteMessage) sender.sendMessage(plugin.formatMessage(line, sender));
+        return true;
+    }
+
+    private boolean showRewards(CommandSender sender) {
+        VoteSettings settings = plugin.settings();
+        if (settings == null) return loading(sender);
+        if (!settings.rewardCommand || !settings.cumulativeVote) {
+            return error(sender, "The vote rewards command is disabled.");
+        }
+
+        for (String line : settings.rewardHeader) sender.sendMessage(plugin.formatMessage(line, sender));
+        for (Map.Entry<Integer, String> entry : settings.rewardMessages.entrySet()) {
+            String line = settings.rewardFormat.replace("{TOTAL}", entry.getKey().toString())
+                    .replace("{REWARD}", entry.getValue());
+            sender.sendMessage(plugin.formatMessage(line, sender));
+        }
+        for (String line : settings.rewardFooter) sender.sendMessage(plugin.formatMessage(line, sender));
+        return true;
+    }
+
+    private static Integer integer(String text, int minimum) {
+        try {
+            int value = Integer.parseInt(text);
+            return value >= minimum ? value : null;
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private static boolean isAdmin(CommandSender sender) {
+        return sender.isOp() || sender.hasPermission(ADMIN);
+    }
+
+    private boolean denied(CommandSender sender) {
+        return languageMessage(sender, "no-permission");
+    }
+
+    private boolean invalidPlayer(CommandSender sender) {
+        plugin.language().sendUnprefixed(sender, "pending.invalid-player");
+        return true;
+    }
+
+    private static boolean loading(CommandSender sender) {
+        return error(sender, "MineageVoteRewards is still loading.");
+    }
+
+    private boolean usage(CommandSender sender, String command) {
+        plugin.language().sendUsage(sender, command);
+        return true;
+    }
+
+    private boolean languageMessage(CommandSender sender, String key) {
+        plugin.language().send(sender, key);
+        return true;
+    }
+
+    private static boolean error(CommandSender sender, String message) {
+        sender.sendMessage(ChatColor.RED + message);
+        return true;
     }
 }

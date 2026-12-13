@@ -1,0 +1,44 @@
+Prefix: "&8[&3mineage&6VoteRewards&8]"
+IncorrectUsage: "&cUSAGE: %usage%"
+admin-usage: "/mineagevoterewards <reload,cleartotals,clearqueue,forcequeue,pending,resolve,repair,total,clear,top,votes,broadcast>"
+no-permission: "&cInsufficient Permission"
+storage-unavailable: "Vote storage is unavailable"
+
+reload:
+  success: "Config Reloaded"
+
+cleartotals:
+  success: "Vote totals have been reset"
+
+clearqueue:
+  success: "Cleared the pending reward queue"
+  player-success: "Cleared pending rewards for {player}"
+
+pending:
+  usage: "/mineagevoterewards pending <page,player> or /mineagevoterewards pending <player> <page>"
+  invalid-player: "&c&l[!] &cPlayer not found"
+  invalid-page: "The pending reward page must be a positive whole number"
+  page-out-of-range: "Pages available: {pages}"
+  header: "{count} pending vote rewards page {page} of {pages}"
+  entry: "{id}  {player}  {status}"
+  status:
+    uncertain: "check action {action}"
+    held: "held after a delivery failure"
+    storage-retry: "retrying storage"
+    queued: "queued"
+
+resolve:
+  usage: "/mineagevoterewards resolve <id> <retry,skip>"
+  no-action: "That reward has no action awaiting a decision so use /mineagevoterewards pending for IDs"
+  retried: "Cleared the uncertainty for retry on {id}"
+  skipped: "Skipped the uncertain action for {id}"
+  storage-error: "Could not resolve pending reward {id} {reason}"
+
+repair:
+  usage: "/mineagevoterewards repair <id> skip or /mineagevoterewards repair <id> replace <console command>"
+  invalid-command: "&cEnter one non empty console command"
+  no-action: "That reward has no repairable unrun action so use /mineagevoterewards pending for IDs"
+  replaced: "Replaced the unrun reward command for {id}"
+  skipped: "Skipped the unrun reward command for {id}"
+  invalid-plan: "Reward repair failed {reason}"
+  storage-error: "Could not repair reward {id} {reason}"

@@ -9,7 +9,7 @@
 #  permvote - Enables the permission voting section, this allows voters to receive different rewards based upon their permissions.
 #  cumulative - Enables the cumulative voting section, this allows voters to receive rewards once they have reached a certain number of votes.
 #  broadcastqueue - Show broadcast message for queued votes.
-#  broadcastoffline - Show broadcast message for offline queued votes.
+#  broadcastoffline - Announce that a delayed vote was queued. Reward broadcasts refer to completed delivery.
 #  broadcastrecent - Show broadcast message to recent voters (last 24 hours)
 #  votecommand - Enables the /vote command which will show the message contained in the votemessage section at the bottom of the config.
 #  rewardcommand - Enables the /rewards command which will show a list of all the cumulative voting rewards.
@@ -82,7 +82,7 @@ services:
       - '/mobcoins add {username} 3'
 
 
-#  The reward(s) are given based on chance using percentage as stated.
+#  Lucky reward keys are denominators. A key of 50 rolls a 1-in-50 chance, and the rarest successful roll wins.
 luckyvotes:
   '50':
     broadcast: '&8[&3Vote&8] &a{username} &fwas lucky and won 2 XP Levels & $2,000'
@@ -115,7 +115,7 @@ luckyvotes:
       - '/ss give {username} creeper 1'
 
 
-#  The reward(s) are given twice based on per vote every time you vote. Permission: mineagevoterewards.double
+#  The first matching permission rule replaces the base reward for an online voter. Permission: mineagevoterewards.double
 perms:
   double:
     broadcast: '&8[&3Vote&8] &a{username} &fhas voted and got $500, ⛁6 & 2 Vote Keys'
