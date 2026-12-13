@@ -12,8 +12,8 @@ cleartotals:
 
 clearqueue:
   success: "Cleared the pending reward queue"
-  player-success: "Cleared pending rewards for {player}"
-  player-empty: "No pending rewards for {player}"
+  player-success: "Cleared pending rewards for &a{player}"
+  player-empty: "No pending rewards for &a{player}"
 
 pending:
   usage: "/mineagevoterewards pending <page,player> or /mineagevoterewards pending <player> <page>"
@@ -21,7 +21,7 @@ pending:
   invalid-page: "The pending reward page must be a positive whole number"
   page-out-of-range: "Pages available: {pages}"
   header: "{count} pending vote rewards page {page} of {pages}"
-  entry: "{id}  {player}  {status}"
+  entry: "&a{id}  &a{player}  &a{status}"
   status:
     uncertain: "check action {action}"
     held: "held after a delivery failure"
@@ -31,15 +31,15 @@ pending:
 resolve:
   usage: "/mineagevoterewards resolve <id> <retry,skip>"
   no-action: "That reward has no action awaiting a decision so use /mineagevoterewards pending for IDs"
-  retried: "Cleared the uncertainty for retry on {id}"
-  skipped: "Skipped the uncertain action for {id}"
-  storage-error: "Could not resolve pending reward {id} {reason}"
+  retried: "Cleared the uncertainty for retry on &a{id}"
+  skipped: "Skipped the uncertain action for &a{id}"
+  storage-error: "Could not resolve pending reward &a{id} {reason}"
 
 repair:
   usage: "/mineagevoterewards repair <id> skip or /mineagevoterewards repair <id> replace <console command>"
   invalid-command: "&cEnter one non empty console command"
   no-action: "That reward has no repairable unrun action so use /mineagevoterewards pending for IDs"
-  replaced: "Replaced the unrun reward command for {id}"
-  skipped: "Skipped the unrun reward command for {id}"
-  invalid-plan: "Reward repair failed {reason}"
-  storage-error: "Could not repair reward {id} {reason}"
+  replaced: "Replaced the unrun reward command for &a{id}"
+  skipped: "Skipped the unrun reward command for &a{id}"
+  invalid-plan: "Reward repair failed &a{reason}"
+  storage-error: "Could not repair reward &a{id} {reason}"
