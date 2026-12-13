@@ -4,6 +4,7 @@ import com.vexsoftware.votifier.model.Vote;
 import com.vexsoftware.votifier.model.VotifierEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -56,6 +57,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private final Map<Vote, FakeRequest> fakeRequests = new IdentityHashMap<>();
     private final Map<String, QueuedVote> pending = new LinkedHashMap<>();
     private final Set<String> forceDelivery = new HashSet<>();
+    private final Set<String> joinedPlayers = new HashSet<>();
     private final Set<String> held = new HashSet<>();
     private final Map<String, Long> rewardRetries = new HashMap<>();
     private final Deque<Maintenance> maintenance = new ArrayDeque<>();
@@ -76,6 +78,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private boolean reloadRequested;
     private boolean deliveryRequested;
     private boolean leaderboardInProgress;
+    private boolean indexedOfflinePlayers;
     private long intakeSequence;
     private long nextRecovery;
     private long nextPrune;
@@ -112,6 +115,8 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
 
         stopping = false;
         ready = false;
+        joinedPlayers.clear();
+        indexedOfflinePlayers = false;
         intakeInProgress = null;
         active = null;
         pending.clear();
@@ -455,6 +460,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        joinedPlayers.add(DB.key(player.getName()));
         rememberBlockedWorld(player);
         deliveryRequested = true;
         if (settings.onJoin) {
@@ -791,14 +797,62 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     void clearPending(CommandSender sender, String player) {
-        String message = player == null ? language.message("clearqueue.success")
-                : language.message("clearqueue.player-success", "{player}", player);
-        maintain(sender, "clear pending rewards", db -> db.clearQueue(player), message);
+        if (player == null) {
+            maintain(sender, "clear pending rewards", db -> db.clearQueue(null),
+                    language.message("clearqueue.success"));
+            return;
+        }
+        VoteLanguage messages = language;
+        maintainForPlayer(sender, "clear pending rewards", player, db -> {
+            int removed = db.deleteQueuedRewards(player);
+            return messages.message(removed == 0 ? "clearqueue.player-empty" : "clearqueue.player-success",
+                    "{player}", player);
+        });
     }
 
     void setTotal(CommandSender sender, String player, int total) {
-        maintain(sender, "update the vote total", db -> db.setTotal(player, total),
-                "Set " + player + "'s vote total to " + total + ".");
+        maintainForPlayer(sender, "update the vote total", player, db -> {
+            db.setTotal(player, total);
+            return "Set " + player + "'s vote total to " + total + ".";
+        });
+    }
+
+    void withKnownPlayer(CommandSender sender, String player, Runnable action) {
+        if (!ready) {
+            language.send(sender, "storage-unavailable");
+            return;
+        }
+        String key = DB.key(player);
+        if (totals.containsKey(key)
+                || pending.values().stream().anyMatch(job -> job.row.player.equalsIgnoreCase(player))
+                || hasJoined(player)) {
+            action.run();
+            return;
+        }
+        String operation = "verify the vote player";
+        runMaintenance(sender, operation, null, db -> db.knowsPlayer(player), known -> {
+            if (known) action.run();
+            else sendInvalidPlayer(sender);
+        }, reason -> "Could not " + operation + ". " + reason);
+    }
+
+    void sendInvalidPlayer(CommandSender sender) {
+        language.sendUnprefixed(sender, "pending.invalid-player");
+    }
+
+    private boolean hasJoined(String name) {
+        String key = DB.key(name);
+        if (joinedPlayers.contains(key) || getServer().getPlayerExact(name) != null) return true;
+        if (!indexedOfflinePlayers) {
+            // Spigot 1.8's name lookup can request an online profile for a typo.
+            // Index local player saves once and keep the names current as players join.
+            for (OfflinePlayer player : getServer().getOfflinePlayers()) {
+                String savedName = player.getName();
+                if (savedName != null) joinedPlayers.add(DB.key(savedName));
+            }
+            indexedOfflinePlayers = true;
+        }
+        return joinedPlayers.contains(key);
     }
 
     void renamePlayer(String oldPlayer, String newPlayer) {
@@ -934,24 +988,52 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
 
     private void maintain(CommandSender sender, String operation, DatabaseChange change, String success,
                           Function<String, String> errorMessage) {
+        maintainResult(sender, operation, null, db -> {
+            change.apply(db);
+            return success;
+        }, errorMessage);
+    }
+
+    private void maintainForPlayer(CommandSender sender, String operation, String player,
+                                   DatabaseOperation<String> change) {
+        maintainResult(sender, operation, player, change, reason -> "Could not " + operation + ". " + reason);
+    }
+
+    private void maintainResult(CommandSender sender, String operation, String player, DatabaseOperation<String> change,
+                                Function<String, String> errorMessage) {
+        runMaintenance(sender, operation, player, db -> {
+            String message = change.apply(db);
+            return new MaintenanceResult(snapshot(db), message);
+        }, result -> {
+            if (result == null) {
+                sendInvalidPlayer(sender);
+                return;
+            }
+            applySnapshot(result.snapshot);
+            held.retainAll(pending.keySet());
+            forceDelivery.retainAll(pending.keySet());
+            if (sender == null) getLogger().info(result.message);
+            else if (!result.message.isEmpty()) send(sender, result.message);
+        }, errorMessage);
+    }
+
+    private <T> void runMaintenance(CommandSender sender, String operation, String player, DatabaseOperation<T> task,
+                                    Consumer<T> resultHandler, Function<String, String> errorMessage) {
         if (!ready) {
             language.send(sender, "storage-unavailable");
             if (sender == null) getLogger().warning("Could not " + operation + " because vote storage is unavailable.");
             return;
         }
         maintenance.addLast(new Maintenance(intakeSequence, null, sender, () -> {
-            maintenanceRunning = true;
             DB target = store;
+            boolean validatePlayer = player != null && !hasJoined(player);
+            maintenanceRunning = true;
             storage(operation, () -> {
-                change.apply(target);
-                return snapshot(target);
-            }, snapshot -> {
-                applySnapshot(snapshot);
-                held.retainAll(pending.keySet());
-                forceDelivery.retainAll(pending.keySet());
+                if (validatePlayer && !target.knowsPlayer(player)) return null;
+                return task.apply(target);
+            }, result -> {
                 maintenanceRunning = false;
-                if (sender == null) getLogger().info(success);
-                else if (!success.isEmpty()) send(sender, success);
+                resultHandler.accept(result);
             }, failure -> {
                 maintenanceRunning = false;
                 ready = false;
@@ -1171,6 +1253,21 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     @FunctionalInterface
     private interface DatabaseChange {
         void apply(DB db) throws SQLException;
+    }
+
+    @FunctionalInterface
+    private interface DatabaseOperation<T> {
+        T apply(DB db) throws SQLException;
+    }
+
+    private static final class MaintenanceResult {
+        final Snapshot snapshot;
+        final String message;
+
+        MaintenanceResult(Snapshot snapshot, String message) {
+            this.snapshot = snapshot;
+            this.message = message;
+        }
     }
 
     private static final class Snapshot {

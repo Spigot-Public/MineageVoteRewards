@@ -13,6 +13,7 @@ cleartotals:
 clearqueue:
   success: "Cleared the pending reward queue"
   player-success: "Cleared pending rewards for {player}"
+  player-empty: "No pending rewards for {player}"
 
 pending:
   usage: "/mineagevoterewards pending <page,player> or /mineagevoterewards pending <player> <page>"

@@ -31,6 +31,8 @@ Use `/mineagevoterewards reload` to apply edits. Missing keys use the bundled de
 
 `/mineagevoterewards pending [page|player]` lists pending rewards and their IDs with interrupted or held actions first. Use `pending <player> <page>` to page through one player's results.
 
+Commands that take a player name use an exact, case-insensitive match against local players or vote records. This includes offline players who have already joined and voters whose rewards are waiting for their first login. `/mineagevoterewards clear <player>` reports an empty queue separately from an unknown name.
+
 Use `/mineagevoterewards repair` when a player’s vote was counted but their reward is stuck because one of its commands **never ran**. For example, if you renamed a crate command, an older queued reward could still be trying to run the old command.
 
 Run `/mineagevoterewards repair <id> replace <command>` to replace that saved step, or `repair <id> skip` to skip it. Earlier completed commands stay recorded. If the command becomes available under its original name, `/mineagevoterewards forcequeue` can retry it. Force queue permits offline delivery and bypasses blocked worlds. Without force, logging out from a blocked world keeps the reward pending until the player is online in an allowed world. Lucky rewards also apply to offline deliveries. Keep `settings.onlineonly: true` for reward commands that require players to be online.

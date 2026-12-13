@@ -101,7 +101,9 @@ public class Commands implements CommandExecutor {
 
         Integer page = pageText == null ? Integer.valueOf(1) : integer(pageText, 1);
         if (page == null) return languageMessage(sender, "pending.invalid-page");
-        plugin.listPending(sender, page, player);
+        String filter = player;
+        if (filter == null) plugin.listPending(sender, page, null);
+        else plugin.withKnownPlayer(sender, filter, () -> plugin.listPending(sender, page, filter));
         return true;
     }
 
@@ -165,8 +167,8 @@ public class Commands implements CommandExecutor {
 
         String player = MineageVoteRewards.playerName(args[1]);
         if (player == null) return invalidPlayer(sender);
-        if (!plugin.isVoteStoreReady()) return languageMessage(sender, "storage-unavailable");
-        sender.sendMessage("Player: " + player + " has " + plugin.voteTotal(player) + " votes");
+        plugin.withKnownPlayer(sender, player,
+                () -> sender.sendMessage("Player: " + player + " has " + plugin.voteTotal(player) + " votes"));
         return true;
     }
 
@@ -204,7 +206,8 @@ public class Commands implements CommandExecutor {
             lucky = number;
         }
 
-        plugin.fakeVote(sender, player, service, lucky);
+        int forcedLucky = lucky;
+        plugin.withKnownPlayer(sender, player, () -> plugin.fakeVote(sender, player, service, forcedLucky));
         return true;
     }
 
@@ -252,7 +255,7 @@ public class Commands implements CommandExecutor {
     }
 
     private boolean invalidPlayer(CommandSender sender) {
-        plugin.language().sendUnprefixed(sender, "pending.invalid-player");
+        plugin.sendInvalidPlayer(sender);
         return true;
     }
 

@@ -372,15 +372,26 @@ public final class DB {
     }
 
     public void clearQueue(String player) throws SQLException {
+        deleteQueuedRewards(player);
+    }
+
+    int deleteQueuedRewards(String player) throws SQLException {
         if (player != null) validatePlayer(player);
-        write(connection -> {
+        return write(connection -> {
             if (player == null) {
-                execute(connection, "DELETE FROM " + queueTable);
-            } else {
-                execute(connection, "DELETE FROM " + queueTable + " WHERE player_key=?", key(player));
+                return execute(connection, "DELETE FROM " + queueTable);
             }
-            return null;
+            return execute(connection, "DELETE FROM " + queueTable + " WHERE player_key=?", key(player));
         });
+    }
+
+    boolean knowsPlayer(String player) throws SQLException {
+        String playerKey = key(player);
+        return useConnection(connection ->
+                hasRows(connection, "SELECT 1 FROM " + totalsTable + " WHERE player_key=? LIMIT 1", playerKey)
+                || hasRows(connection, "SELECT 1 FROM " + receiptTable
+                        + " WHERE player_key=? AND counted=1 LIMIT 1", playerKey)
+                || hasRows(connection, "SELECT 1 FROM " + queueTable + " WHERE player_key=? LIMIT 1", playerKey));
     }
 
     public void rename(String from, String to) throws SQLException {
