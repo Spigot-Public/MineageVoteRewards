@@ -67,6 +67,31 @@ An invalid config reload keeps the current settings. An invalid or unavailable d
 | `mineagevoterewards.top` | Use the public leaderboard command and its alias. | everyone |
 | `mineagevoterewards.<reward>` | Match a named entry in `perms`, such as `mineagevoterewards.double`. The first matching rule replaces the base reward for an online voter when permission voting is enabled. | configurable node |
 
+## Placeholders
+
+| PlaceholderAPI placeholder | Description |
+| --- | --- |
+| `%mineagevoterewards_votes%` | The player's stored vote total, including named offline players. Returns `0` when a named player has no tally and an empty value when player context or vote storage is unavailable. |
+
+| Config placeholder | Where to use it | Description |
+| --- | --- | --- |
+| `{username}`, `{player}`, `{name}` | Reward commands, player messages, and broadcasts | The voting player's name. `{username}` also works in leaderboard rows. |
+| `{votes}` | Reward templates and player vote or reminder messages | The player's accepted vote total. |
+| `{service}`, `{servicename}`, `{SERVICE}` | Reward commands, player messages, and broadcasts | The service that sent the vote. |
+| `{TOTAL}`, `{REWARD}` | `rewardformat` | The cumulative milestone and its configured reward description. |
+| `{POSITION}`, `{username}`, `{TOTAL}` | `votetopformat` | The rank, ranked player's name, and ranked player's vote total. |
+| `{GREEN}`, `{BOLD}`, `{RESET}`, `{STRIKE}` and other Bukkit color names | Configured player-facing text | Colors and text styles. |
+
+| Language placeholder | Where to use it in `lang.yml` | Description |
+| --- | --- | --- |
+| `%usage%` | `IncorrectUsage` | The appropriate command syntax. |
+| `{version}` | `reload.success` | The plugin version. |
+| `{player}` | `clearqueue.player-success`, `clearqueue.player-empty`, `pending.entry` | The player whose queued rewards are being shown or cleared. |
+| `{count}`, `{page}`, `{pages}` | `pending.header` | Result count, current page, and total pages. `pending.page-out-of-range` also supports `{pages}`. |
+| `{id}`, `{status}` | `pending.entry` | The queued reward ID and formatted status. Repair and resolve feedback also accept the reward `{id}`. |
+| `{action}` | `pending.status.*` | The queued command's position. |
+| `{reason}` | Repair and resolve storage errors, `repair.invalid-plan` | The reason the operation failed. |
+
 ## Command messages
 
 On startup, MineageVoteRewards creates `plugins/MineageVoteRewards/lang.yml` if the file is missing. The file controls usage, permissions, feedback for `pending`, `resolve`, and `repair`, and confirmations for reloading, resetting vote totals, and clearing all or one player's queued rewards.
