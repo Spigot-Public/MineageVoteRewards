@@ -1,8 +1,23 @@
 # MineageVoteRewards
 
-Vote rewards for Minecraft 1.8.8. Install NuVotifier before starting the server with MineageVoteRewards. The Bukkit dependency is named Votifier.
+Configurable vote rewards, leaderboards, and reward queues for Minecraft 1.8.8.
 
-## Build
+## Supports
+
+- Spigot 1.8.8 and Java 8 bytecode.
+- Requires NuVotifier, which Bukkit registers as `Votifier`.
+- Optional PlaceholderAPI integration exposes `%mineagevoterewards_votes%`.
+- Stores vote totals and queued rewards in SQLite or MySQL.
+
+## Features
+
+- Configure base rewards for each site, with optional lucky, permission-based, and cumulative rewards.
+- Configure delivery for online and offline voters, blocked worlds, vote reminders, and player-facing vote and leaderboard messages.
+- Store incoming votes on disk before writing them to the database. Deduplicate votes within the configured window and resume pending delivery after a restart.
+- Inspect queued rewards and handle individual commands that are unavailable or have uncertain delivery status.
+- Customize command usage and administrative feedback through `lang.yml`.
+
+## Building from source
 
 Run `./build.sh` with JDK 8 and Maven. The script verifies the official NuVotifier 2.7.3 build dependency before installing it to the local Maven repository. The build resolves the Spigot and PlaceholderAPI APIs from their published repositories.
 
@@ -11,15 +26,46 @@ Run `./build.sh` with JDK 8 and Maven. The script verifies the official NuVotifi
 
 You can set `NUVOTIFIER_JAR` to an existing copy of the official 2.7.3 JAR. It must pass the same checksum verification.
 
-## Upgrade
+## Installation and upgrades
 
 On startup, the plugin replaces an older installed copy of its expansion and archives recognized copies under previous filenames in `plugins/MineageVoteRewards/expansion-backups/`. An existing GAListener installation keeps its expansion. Servers that hot-load plugins should restart for the updated expansion to load.
 
-Stop the server to replace the plugin JAR and back up the existing database. Keep the `plugins/MineageVoteRewards/` folder and its config. The first start imports legacy `GALTotals` and `GALQueue` into dedicated tables in the configured database, using the same prefix. Legacy tables are retained. When SQLite has multiple historical totals for the same capitalization-insensitive username, migration keeps the highest score and the latest known vote time. Legacy queued votes are counted once during import because the older version counted them on delivery. The upgraded plugin records new votes when storage accepts them, even when their rewards are waiting for login.
+Install NuVotifier and place `MineageVoteRewards.jar` in `plugins/` before starting the server. When upgrading, stop the server to replace the plugin JAR and back up the existing database. Keep the `plugins/MineageVoteRewards/` folder and its config. The first start imports legacy `GALTotals` and `GALQueue` into dedicated tables in the configured database, using the same prefix. Legacy tables are retained. When SQLite has multiple historical totals for the same capitalization-insensitive username, migration keeps the highest score and the latest known vote time. Legacy queued votes are counted once during import because the older version counted them on delivery. The upgraded plugin records new votes when storage accepts them, even when their rewards are waiting for login.
 
 The plugin saves incoming votes to `vote-inbox/` before sending them to SQL. Back up that folder with the database. A restart during an outage preserves the inbox and resumes writing when the configured database is available again. Inbox entries stay associated with their original database. Votes are deduplicated within the configured window even after a restart. When a total is already at the integer limit, the base and applicable lucky rewards can still run. The total stays capped and its last milestone does not repeat.
 
 An invalid config reload keeps the current settings. An invalid or unavailable database is reported in the console. For MySQL, the configured account needs permission to create and write tables. If the named database does not exist, create it first or grant the account permission to create it.
+
+## Commands
+
+| **Command** | **Description** |
+| --- | --- |
+| `/vote` | Show voting information when `settings.votecommand` is enabled. |
+| `/votetop`, `/topvotes` | Show the top ten voters. Requires `mineagevoterewards.top` or admin access. |
+| `/rewards` | Show cumulative reward milestones when `settings.rewardcommand` and `settings.cumulative` are enabled. |
+| `/fakevote <player> [service] [lucky-number]` | Submit a test vote for a known player, with an optional service and configured lucky reward. Requires admin access. |
+| `/mineagevoterewards` | Show the administrative command usage. |
+| `/mineagevoterewards reload` | Reload the configuration and language settings. |
+| `/mineagevoterewards votes <player>` | Show a known player's vote total. |
+| `/mineagevoterewards total <player> <total>` | Set a known player's vote total to a nonnegative whole number. |
+| `/mineagevoterewards top [count]` | Show the leaderboard with an optional entry count. |
+| `/mineagevoterewards cleartotals` | Reset all vote totals. |
+| `/mineagevoterewards clear <player>` | Clear the pending rewards for a known player. |
+| `/mineagevoterewards clearqueue` | Clear pending rewards for all players. |
+| `/mineagevoterewards forcequeue` | Attempt delivery of eligible pending rewards, including offline players and blocked worlds. |
+| `/mineagevoterewards pending [page or player] [page]` | List pending rewards and their IDs, optionally filtered by player. |
+| `/mineagevoterewards repair <id> replace <command>`, `/mineagevoterewards repair <id> skip` | Fix a reward that's stuck because one of its commands never ran. For example, replace an old crate command after renaming it. |
+| `/mineagevoterewards resolve <id> retry`, `/mineagevoterewards resolve <id> skip` | Choose how to proceed when the plugin could not confirm delivery of a held command. |
+| `/mineagevoterewards broadcast <message>` | Broadcast a formatted message to the server. |
+
+## Permissions
+
+| **Permission** | **Description** | **Default** |
+| --- | --- | --- |
+| `mineagevoterewards.admin` | Use the administrative commands and `/fakevote`. Also grants access to `/votetop`. | false in the descriptor, with explicit operator access in code |
+| `mineagevoterewards.noremind` | Exclude the player from automatic vote reminders. | false |
+| `mineagevoterewards.top` | Use the public leaderboard command and its alias. | everyone |
+| `mineagevoterewards.<reward>` | Match a named entry in `perms`, such as `mineagevoterewards.double`. The first matching rule replaces the base reward for an online voter when permission voting is enabled. | configurable node |
 
 ## Command messages
 
