@@ -6,12 +6,14 @@ Vote rewards for Minecraft 1.8.8. Install NuVotifier before starting the server 
 
 Run `./build.sh` with JDK 8 and Maven. The script verifies the official NuVotifier 2.7.3 build dependency before installing it to the local Maven repository. The build resolves the Spigot and PlaceholderAPI APIs from their published repositories.
 
-- `plugin/target/MineageVoteRewards.jar` goes in `plugins/`.
-- `expansion/target/Expansion-MineageVoteRewards.jar` goes in `plugins/PlaceholderAPI/expansions/` when PlaceholderAPI is installed. It provides `%mineagevoterewards_votes%`.
+- `plugin/target/MineageVoteRewards.jar` goes in `plugins/`. It installs its bundled `MineageVoteRewards-Expansion.jar` into `plugins/PlaceholderAPI/expansions/` on startup when PlaceholderAPI is installed.
+- The expansion provides `%mineagevoterewards_votes%`. The build also produces `expansion/target/MineageVoteRewards-Expansion.jar`.
 
 You can set `NUVOTIFIER_JAR` to an existing copy of the official 2.7.3 JAR. It must pass the same checksum verification.
 
 ## Upgrade
+
+On startup, the plugin replaces an older installed copy of its expansion and archives recognized copies under previous filenames in `plugins/MineageVoteRewards/expansion-backups/`. An existing GAListener installation keeps its expansion. Servers that hot-load plugins should restart for the updated expansion to load.
 
 Stop the server to replace the plugin JAR and back up the existing database. Keep the `plugins/MineageVoteRewards/` folder and its config. The first start imports legacy `GALTotals` and `GALQueue` into dedicated tables in the configured database, using the same prefix. Legacy tables are retained. When SQLite has multiple historical totals for the same capitalization-insensitive username, migration keeps the highest score and the latest known vote time. Legacy queued votes are counted once during import because the older version counted them on delivery. The upgraded plugin records new votes when storage accepts them, even when their rewards are waiting for login.
 

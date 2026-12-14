@@ -10,8 +10,8 @@
     <packaging>pom</packaging>
 
     <modules>
-        <module>plugin</module>
         <module>expansion</module>
+        <module>plugin</module>
     </modules>
 
     <properties>

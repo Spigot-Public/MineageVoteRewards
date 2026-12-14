@@ -9,7 +9,7 @@
         <artifactId>MineageVoteRewards-parent</artifactId>
         <version>1.0.0</version>
     </parent>
-    <artifactId>Expansion-MineageVoteRewards</artifactId>
+    <artifactId>MineageVoteRewards-Expansion</artifactId>
 
     <repositories>
         <repository>
@@ -38,6 +38,6 @@
     </dependencies>
 
     <build>
-        <finalName>Expansion-MineageVoteRewards</finalName>
+        <finalName>MineageVoteRewards-Expansion</finalName>
     </build>
 </project>

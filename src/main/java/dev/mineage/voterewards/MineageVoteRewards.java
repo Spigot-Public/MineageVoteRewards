@@ -85,6 +85,11 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private long nextReminder;
 
     @Override
+    public void onLoad() {
+        BundledExpansion.install(this);
+    }
+
+    @Override
     public void onEnable() {
         if (!getServer().getPluginManager().isPluginEnabled("Votifier")) {
             getLogger().severe("Enable NuVotifier before starting MineageVoteRewards.");

@@ -3,6 +3,7 @@ author: DebuffPvP
 version: 1.0.0
 main: dev.mineage.voterewards.MineageVoteRewards
 depend: [Votifier]
+loadbefore: [PlaceholderAPI]
 commands:
   mineagevoterewards:
     description: Admin commands
