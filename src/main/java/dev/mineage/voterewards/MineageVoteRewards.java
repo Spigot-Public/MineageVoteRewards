@@ -3,7 +3,6 @@ package dev.mineage.voterewards;
 import com.vexsoftware.votifier.model.Vote;
 import com.vexsoftware.votifier.model.VotifierEvent;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -24,7 +23,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Objects;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -56,8 +55,11 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private final Map<String, Long> recentlyReceived = new HashMap<>();
     private final Map<Vote, FakeRequest> fakeRequests = new IdentityHashMap<>();
     private final Map<String, QueuedVote> pending = new LinkedHashMap<>();
+    private final DeliveryQueue delivery = new DeliveryQueue();
     private final Set<String> forceDelivery = new HashSet<>();
     private final Set<String> joinedPlayers = new HashSet<>();
+    // A player can join and quit before the initial SQL read returns any rows.
+    private final Set<String> blockedDuringLoad = new HashSet<>();
     private final Set<String> held = new HashSet<>();
     private final Map<String, Long> rewardRetries = new HashMap<>();
     private final Deque<Maintenance> maintenance = new ArrayDeque<>();
@@ -74,6 +76,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private String storeKey;
     private QueuedVote active;
     private Submission intakeInProgress;
+    private StoreLoad loading;
     private boolean maintenanceRunning;
     private boolean reloadRequested;
     private boolean deliveryRequested;
@@ -109,7 +112,6 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             for (VoteInbox.Entry entry : inbox.readAll()) {
                 intake.addLast(new Submission(entry, null));
                 intakeSequence = Math.max(intakeSequence, entry.sequence);
-                rememberReceived(entry);
             }
             if (!intake.isEmpty()) getLogger().info("Recovered " + intake.size() + " journaled incoming votes.");
         } catch (Exception failure) {
@@ -120,11 +122,15 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
 
         stopping = false;
         ready = false;
+        totals = new ConcurrentHashMap<>();
         joinedPlayers.clear();
+        blockedDuringLoad.clear();
+        loading = null;
         indexedOfflinePlayers = false;
         intakeInProgress = null;
         active = null;
         pending.clear();
+        delivery.clear();
         held.clear();
         forceDelivery.clear();
         rewardRetries.clear();
@@ -146,6 +152,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             getCommand(command).setExecutor(commands);
         }
         getServer().getPluginManager().registerEvents(this, this);
+        nextPrune = 0L;
         getServer().getScheduler().runTaskTimer(this, this::tick, 1L, 1L);
         loadStore(settings, store, language, null);
     }
@@ -155,22 +162,26 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         stopping = true;
         ready = false;
         if (p == this) p = null;
-        if (worker == null) return;
+        if (worker == null || worker.isShutdown()) return;
 
         // Intake already lives in the local inbox. Only an unused command reservation
         // needs an explicit release after the writer finishes its current operation.
         DB previous = store;
+        Set<String> blocked = new HashSet<>(blockedDuringLoad);
+        StoreLoad unfinished = loading;
         List<QueuedVote> release = new ArrayList<>();
         for (QueuedVote job : pending.values()) {
             if (job == active || (job.reservationOwned && !job.dispatched)) release.add(job);
         }
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(9);
         worker.execute(() -> {
+            if (unfinished != null) saveHolds(unfinished.target, unfinished.blocked);
+            saveHolds(previous, blocked);
             for (QueuedVote job : release) {
                 if (Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0) break;
                 if (!job.reservationOwned || job.dispatched) continue;
                 try {
-                    previous.actionNotRun(job.row.id, job.next);
+                    previous.actionNotRun(job.row.id, job.next, job.actionToken);
                 } catch (SQLException failure) {
                     getLogger().log(Level.WARNING, "Could not close an unused reward reservation " + job.row.id, failure);
                 }
@@ -185,6 +196,15 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         } catch (InterruptedException failure) {
             worker.shutdownNow();
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private void saveHolds(DB database, Set<String> blocked) {
+        if (blocked.isEmpty()) return;
+        try {
+            database.holdBlockedPlayers(blocked);
+        } catch (SQLException failure) {
+            getLogger().log(Level.WARNING, "Could not persist blocked-world holds during shutdown.", failure);
         }
     }
 
@@ -247,8 +267,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         CommandSender sender = fake == null ? null : fake.sender;
         String player = playerName(vote.getUsername());
         String provider = printable(vote.getServiceName(), 128);
-        String normalizedProvider = provider == null ? "" : VoteSettings.serviceKey(provider);
-        if (player == null || normalizedProvider.isEmpty() || provider.indexOf('|') >= 0) {
+        if (player == null || !VoteSettings.validServiceName(provider)) {
             send(sender, "Vote ignored because its username or service is invalid.");
             getLogger().warning("Ignored a vote with an invalid username or service.");
             return;
@@ -257,6 +276,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         if (online != null) player = online.getName();
 
         long now = System.currentTimeMillis();
+        String normalizedProvider = VoteSettings.serviceKey(provider);
         String pair = receiptKey(storeKey, player, normalizedProvider);
         Long previousVoteAt = recentlyReceived.get(pair);
         long cutoff = now - TimeUnit.SECONDS.toMillis(settings.rateLimit);
@@ -269,15 +289,6 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             getLogger().severe("Vote intake is full. Could not accept a vote for " + player + " at " + provider);
             return;
         }
-        if (settings.rateLimit > 0) {
-            if (recentlyReceived.size() >= RECENT_KEY_LIMIT) recentlyReceived.values().removeIf(time -> time <= cutoff);
-            if (recentlyReceived.size() >= RECENT_KEY_LIMIT) {
-                send(sender, "Vote intake is busy. The vote could not be accepted.");
-                getLogger().warning("Too many active vote rate-limit entries. Could not accept a vote for " + player);
-                return;
-            }
-        }
-
         String address = printable(vote.getAddress(), 150);
         String timestamp = printable(vote.getTimeStamp(), 150);
         String recordedService = provider;
@@ -297,7 +308,6 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             send(sender, "The vote could not be saved to the local inbox.");
             return;
         }
-        rememberReceived(entry);
         intake.addLast(new Submission(entry, sender));
         if (!ready) send(sender, "Vote saved locally. Reward processing will resume when vote storage is available.");
     }
@@ -307,7 +317,9 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private void rememberReceived(VoteInbox.Entry entry) {
-        if (entry.rateLimit > 0) {
+        // A rejected duplicate must never push the start of the next eligible window forward.
+        // The SQL ledger remains authoritative even when this optional cache is full.
+        if (entry.rateLimit > 0 && recentlyReceived.size() < RECENT_KEY_LIMIT) {
             recentlyReceived.merge(receiptKey(entry.store, entry.player, entry.provider), entry.acceptedAt, Math::max);
         }
     }
@@ -368,7 +380,11 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             return;
         }
         drainIntake(now, Long.MAX_VALUE);
-        if (rewardRetries.values().removeIf(retryAt -> retryAt <= now)) deliveryRequested = true;
+        if (rewardRetries.entrySet().removeIf(entry -> {
+            if (entry.getValue() > now) return false;
+            delivery.offer(entry.getKey());
+            return true;
+        })) deliveryRequested = true;
         if (active == null && deliveryRequested) startDelivery();
         loadLeaderboard();
     }
@@ -437,17 +453,20 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             return;
         }
         DB.PendingVote row = receipt.pending;
+        rememberReceived(submission.entry);
         boolean worldRestricted = row.worldRestricted || submission.entry.worldRestricted;
         QueuedVote job = pending.get(row.id);
         if (job == null) {
             job = new QueuedVote(row, !eligible(row.player, worldRestricted, false));
             totals.put(DB.key(row.player), new DB.Tally(row.player, row.total, Math.max(lastVoted(row.player), row.acceptedAt)));
             pending.put(row.id, job);
+            delivery.index(row.player, row.id);
             if (job.queued) ProcessReward.announceQueued(this, settings, deliveryVote(row));
         }
         job.worldRestricted |= worldRestricted;
         job.restrictionSaved |= worldRestricted;
         job.restrictionJournaled = false;
+        delivery.offer(row.id);
         send(submission.sender, "Recorded vote for " + row.player + " (" + row.total + " total)."
                 + (job.queued ? " Reward queued." : ""));
         deliveryRequested = true;
@@ -466,8 +485,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         joinedPlayers.add(DB.key(player.getName()));
-        rememberBlockedWorld(player);
-        deliveryRequested = true;
+        playerChanged(player);
         if (settings.onJoin) {
             getServer().getScheduler().runTaskLater(this, () -> {
                 if (getServer().getPlayer(player.getUniqueId()) == player) sendMessages(player, settings.joinMessage);
@@ -477,27 +495,29 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onWorldChange(PlayerChangedWorldEvent event) {
-        rememberBlockedWorld(event.getPlayer());
-        deliveryRequested = true;
+        playerChanged(event.getPlayer());
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        rememberBlockedWorld(event.getPlayer());
-        deliveryRequested = true;
+        playerChanged(event.getPlayer());
     }
 
-    private void rememberBlockedWorld(Player player) {
-        if (!inBlockedWorld(player)) return;
+    private void playerChanged(Player player) {
+        delivery.offerPlayer(player.getName());
+        deliveryRequested = true;
         String name = player.getName();
+        if (loading != null && loading.settings.blockedWorlds.contains(player.getWorld().getName())) {
+            loading.blocked.add(DB.key(name));
+        }
+        if (!inBlockedWorld(player)) return;
+        if (!ready) blockedDuringLoad.add(DB.key(name));
         for (Submission submission : intake) {
             if (submission.entry.worldRestricted || !submission.entry.store.equals(storeKey)
                     || !submission.entry.player.equalsIgnoreCase(name)) continue;
             restrictInboxEntry(submission);
         }
-        for (QueuedVote job : pending.values()) {
-            if (job.row.player.equalsIgnoreCase(name)) preserveBlockedWorld(job);
-        }
+        for (String id : delivery.idsFor(name)) preserveBlockedWorld(pending.get(id));
     }
 
     private boolean restrictInboxEntry(Submission submission) {
@@ -514,8 +534,15 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private void startDelivery() {
-        deliveryRequested = false;
-        for (QueuedVote job : pending.values()) {
+        // Bound the work for a large offline queue, including after a database reload.
+        for (int remaining = 256; remaining > 0; remaining--) {
+            String id = delivery.poll();
+            if (id == null) {
+                deliveryRequested = false;
+                return;
+            }
+            QueuedVote job = pending.get(id);
+            if (job == null) continue;
             boolean force = forceDelivery.contains(job.row.id);
             if (!force && inBlockedWorld(getServer().getPlayerExact(job.row.player))) preserveBlockedWorld(job);
             if (job.worldRestricted && !job.restrictionSaved) preserveBlockedWorld(job);
@@ -541,7 +568,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         active = job;
         try {
             if (job.savedPlan != null) {
-                job.plan = DeliveryPlan.decode(job.savedPlan);
+                if (job.plan == null) job.plan = DeliveryPlan.decode(job.savedPlan);
                 advance(job);
             } else {
                 if (job.plan == null) {
@@ -551,7 +578,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
                 String saved = job.plan.encode();
                 DB target = store;
                 storage("save the reward plan " + job.row.id, () -> {
-                    target.savePlan(job.row.id, saved);
+                    target.savePlan(job.row.id, saved, job.row.player);
                     return null;
                 }, result -> {
                     job.savedPlan = saved;
@@ -565,7 +592,10 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private void advance(QueuedVote job) {
-        if (job.next >= job.plan.commands.size()) {
+        // If a player message is itself the reward, reserve and checkpoint it just like
+        // a command. Otherwise a logout between deleting the row and sending it loses the reward.
+        int actions = job.plan.isMessageOnly() ? 1 : job.plan.commands.size();
+        if (job.next >= actions) {
             complete(job);
             return;
         }
@@ -576,7 +606,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         DB target = store;
         job.dispatched = false;
         storage("reserve reward action " + job.row.id, () -> {
-            target.beginAction(job.row.id, job.next);
+            job.actionToken = target.beginAction(job.row.id, job.next, job.savedPlan);
             job.reservationOwned = true;
             return null;
         }, result -> dispatch(job), failure -> refreshReward(job));
@@ -587,10 +617,15 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             releaseUnusedAction(job, false);
             return;
         }
-        String command = job.plan.commands.get(job.next);
         job.dispatched = true;
         try {
-            RewardDispatch.Result result = RewardDispatch.dispatch(command);
+            RewardDispatch.Result result;
+            if (job.plan.isMessageOnly()) {
+                job.plan.announce(this, settings, job.row.player);
+                result = RewardDispatch.Result.EXECUTED;
+            } else {
+                result = RewardDispatch.dispatch(job.plan.commands.get(job.next));
+            }
             if (result == RewardDispatch.Result.NOT_RUN) {
                 job.dispatched = false;
                 releaseUnusedAction(job, true);
@@ -611,7 +646,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
 
         DB target = store;
         storage("confirm reward action " + job.row.id, () -> {
-            target.actionDone(job.row.id, job.next);
+            target.actionDone(job.row.id, job.next, job.actionToken);
             job.reservationOwned = false;
             return null;
         }, result -> {
@@ -624,7 +659,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private void releaseUnusedAction(QueuedVote job, boolean missing) {
         DB target = store;
         storage("release unused reward action " + job.row.id, () -> {
-            target.actionNotRun(job.row.id, job.next);
+            target.actionNotRun(job.row.id, job.next, job.actionToken);
             job.reservationOwned = false;
             return null;
         }, result -> {
@@ -645,7 +680,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             if (row == null) {
                 removeReward(job.row.id);
                 finish();
-            } else if (row.dispatching && row.nextAction == job.next) {
+            } else if (row.dispatching && row.nextAction == job.next && Objects.equals(row.actionToken, job.actionToken)) {
                 retryRelease(job, missing);
             } else {
                 job.reservationOwned = false;
@@ -668,12 +703,12 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private void complete(QueuedVote job) {
         DB target = store;
         storage("complete reward " + job.row.id, () -> {
-            target.complete(job.row.id);
+            target.complete(job.row.id, job.next, job.savedPlan);
             return null;
         }, result -> {
             removeReward(job.row.id);
             finish();
-            job.plan.announce(this, settings, job.row.player);
+            if (!job.plan.isMessageOnly()) job.plan.announce(this, settings, job.row.player);
         }, failure -> refreshReward(job));
     }
 
@@ -700,7 +735,8 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private void removeReward(String id) {
-        pending.remove(id);
+        QueuedVote removed = pending.remove(id);
+        if (removed != null) delivery.remove(removed.row.player, id);
         forceDelivery.remove(id);
         held.remove(id);
         rewardRetries.remove(id);
@@ -709,7 +745,12 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     private QueuedVote refreshed(QueuedVote job, DB.PendingVote row) {
         QueuedVote updated = new QueuedVote(row, job.queued);
         updated.worldRestricted |= job.worldRestricted;
-        if (row.plan == null) updated.plan = job.plan;
+        if (!row.player.equals(job.row.player)) {
+            delivery.remove(job.row.player, row.id);
+            delivery.index(row.player, row.id);
+        } else if (row.plan == null) {
+            updated.plan = job.plan;
+        }
         pending.put(row.id, updated);
         return updated;
     }
@@ -725,9 +766,18 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private boolean canDeliver(QueuedVote job) {
-        boolean force = forceDelivery.contains(job.row.id);
-        if (!force && inBlockedWorld(getServer().getPlayerExact(job.row.player))) preserveBlockedWorld(job);
-        return eligible(job.row.player, job.worldRestricted, force);
+        Player online = getServer().getPlayerExact(job.row.player);
+        // A forced console command can run offline. A chat-only reward needs a recipient.
+        if (online == null && job.plan.isMessageOnly()) {
+            forceDelivery.remove(job.row.id);
+            return false;
+        }
+        if (forceDelivery.contains(job.row.id)) return true;
+        if (inBlockedWorld(online)) {
+            preserveBlockedWorld(job);
+            return false;
+        }
+        return online != null || (!settings.onlineOnly && !job.worldRestricted);
     }
 
     private boolean inBlockedWorld(Player player) {
@@ -829,7 +879,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         }
         String key = DB.key(player);
         if (totals.containsKey(key)
-                || pending.values().stream().anyMatch(job -> job.row.player.equalsIgnoreCase(player))
+                || !delivery.idsFor(player).isEmpty()
                 || hasJoined(player)) {
             action.run();
             return;
@@ -876,7 +926,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             return;
         }
         held.remove(id);
-        maintain(sender, "resolve pending reward " + id, db -> db.resolveAction(id, skip),
+        maintain(sender, "resolve pending reward " + id, db -> db.resolveAction(id, skip, job.next, job.savedPlan, job.actionToken),
                 messages.message(skip ? "resolve.skipped" : "resolve.retried", "{id}", id),
                 reason -> messages.message("resolve.storage-error", "{id}", id, "{reason}", reason));
     }
@@ -926,7 +976,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         }
         held.remove(id);
         rewardRetries.remove(id);
-        maintain(sender, "repair reward " + id, db -> db.repairAction(id, index, newPlan, replacement == null),
+        maintain(sender, "repair reward " + id, db -> db.repairAction(id, index, newPlan, replacement == null, job.savedPlan),
                 messages.message(replacement == null ? "repair.skipped" : "repair.replaced", "{id}", id),
                 reason -> messages.message("repair.storage-error", "{id}", id, "{reason}", reason));
     }
@@ -938,12 +988,15 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         }
         int count = 0;
         int uncertain = 0;
+        // Rebuild from the full queue so newly scheduled votes cannot jump ahead of waiting ones.
+        delivery.clearScheduled();
         for (QueuedVote job : pending.values()) {
             if (job.uncertain) {
                 uncertain++;
             } else {
                 held.remove(job.row.id);
                 rewardRetries.remove(job.row.id);
+                delivery.offer(job.row.id);
                 if (forceDelivery.add(job.row.id)) count++;
             }
         }
@@ -1008,7 +1061,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
                                 Function<String, String> errorMessage) {
         runMaintenance(sender, operation, player, db -> {
             String message = change.apply(db);
-            return new MaintenanceResult(snapshot(db), message);
+            return new MaintenanceResult(db.snapshot(), message);
         }, result -> {
             if (result == null) {
                 sendInvalidPlayer(sender);
@@ -1029,8 +1082,18 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             if (sender == null) getLogger().warning("Could not " + operation + " because vote storage is unavailable.");
             return;
         }
+        long cutoff = intakeSequence;
+        DB requestedStore = store;
         maintenance.addLast(new Maintenance(intakeSequence, null, sender, () -> {
             DB target = store;
+            if (requestedStore != target && !requestedStore.sameDatabase(target)) {
+                reportSkipped(sender, operation, "the vote database changed");
+                return;
+            }
+            if (blockedByIntake(player, cutoff)) {
+                reportSkipped(sender, operation, "earlier votes are still waiting for storage");
+                return;
+            }
             boolean validatePlayer = player != null && !hasJoined(player);
             maintenanceRunning = true;
             storage(operation, () -> {
@@ -1049,16 +1112,59 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         }));
     }
 
+    private boolean blockedByIntake(String player, long cutoff) {
+        for (Submission submission : intake) {
+            VoteInbox.Entry entry = submission.entry;
+            if (entry.sequence > cutoff) break;
+            if (entry.store.equals(storeKey) && (player == null || entry.player.equalsIgnoreCase(player))) return true;
+        }
+        return false;
+    }
+
+    private void reportSkipped(CommandSender sender, String operation, String reason) {
+        String text = "Could not " + operation + " because " + reason + ". Please try again.";
+        if (sender == null) getLogger().warning(text);
+        else send(sender, text);
+    }
+
+    private static final class StoreLoad {
+        final DB target;
+        final VoteSettings settings;
+        final Set<String> blocked = new HashSet<>();
+
+        StoreLoad(DB target, VoteSettings settings) {
+            this.target = target;
+            this.settings = settings;
+        }
+    }
+
     private void loadStore(VoteSettings configured, DB replacement, VoteLanguage configuredLanguage,
                            CommandSender sender) {
         maintenanceRunning = true;
+        StoreLoad request = new StoreLoad(replacement, configured);
+        loading = request;
         boolean changed = sender != null && !store.sameDatabase(replacement);
         String previousDatabase = store.identity().replace('\0', ' ');
         int previousQueueSize = pending.size();
         storage("load vote storage", () -> {
             replacement.initialize();
-            return snapshot(replacement);
+            return replacement.snapshot();
         }, snapshot -> {
+            loading = null;
+            // A vote may have arrived while the replacement connection was opening.
+            // Finish those writes on their original store before allowing a switch.
+            if (changed && ready && queuedFor(storeKey, Long.MAX_VALUE) > 0) {
+                maintenanceRunning = false;
+                reloadRequested = false;
+                reportSkipped(sender, "switch databases", "votes arrived during reload");
+                return;
+            }
+            if (changed) {
+                pending.clear();
+                blockedDuringLoad.clear();
+                recentlyReceived.clear();
+            }
+            blockedDuringLoad.addAll(request.blocked);
             store = replacement;
             storeKey = VoteInbox.storeKey(replacement, dataPath());
             settings = configured;
@@ -1075,7 +1181,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             }
             ready = true;
             maintenanceRunning = false;
-            reloadRequested = false;
+            if (sender != null) reloadRequested = false;
             nextReminder = System.currentTimeMillis() + 1000L;
             getLogger().info("Loaded " + pending.size() + " queued votes from storage.");
             if (sender != null) {
@@ -1091,19 +1197,17 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             int parked = intake.size() - queuedFor(storeKey, Long.MAX_VALUE);
             if (parked > 0) getLogger().warning(parked + " inbox votes belong to another configured database and were kept.");
         }, failure -> {
+            loading = null;
             maintenanceRunning = false;
-            reloadRequested = false;
+            if (sender != null) reloadRequested = false;
             if (!ready) nextRecovery = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
             send(sender, "MineageVoteRewards reload failed. " + firstLine(failure));
         });
     }
 
-    private Snapshot snapshot(DB source) throws SQLException {
-        return new Snapshot(source.totals(), source.pending());
-    }
-
-    private void applySnapshot(Snapshot snapshot) {
+    private void applySnapshot(DB.Snapshot snapshot) {
         totals = new ConcurrentHashMap<>(snapshot.totals);
+        recentlyReceived.clear();
         Map<String, QueuedVote> previous = new HashMap<>(pending);
         Set<String> inboxRestrictions = new HashSet<>();
         for (Submission submission : intake) {
@@ -1112,17 +1216,24 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             }
         }
         pending.clear();
+        delivery.clear();
         for (DB.PendingVote row : snapshot.pending) {
             QueuedVote before = previous.get(row.id);
             QueuedVote job = new QueuedVote(row, before == null || before.queued);
             job.worldRestricted |= inboxRestrictions.contains(row.id) || (before != null && before.worldRestricted);
             job.restrictionJournaled = inboxRestrictions.contains(row.id);
+            delivery.offer(row.id);
             pending.put(row.id, job);
+            delivery.index(row.player, row.id);
+            if (blockedDuringLoad.contains(DB.key(row.player))) preserveBlockedWorld(job);
         }
+        blockedDuringLoad.clear();
         deliveryRequested = true;
     }
 
     private <T> void storage(String operation, Callable<T> task, Consumer<T> success, Consumer<Throwable> failure) {
+        // A reward event or command may synchronously disable the plugin.
+        if (stopping) return;
         ExecutorService owner = worker;
         owner.execute(() -> {
             T result;
@@ -1211,24 +1322,17 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     public String formatMessage(String message, Vote... vote) {
-        if (vote.length == 0) return render(message, "", "", "0");
+        if (vote == null || vote.length == 0 || vote[0] == null) return render(message, "", "", "0");
         return formatVoteMessage(message, vote[0], voteTotal(vote[0].getUsername()));
     }
 
     public String formatVoteMessage(String message, Vote vote, int total) {
+        if (vote == null) return render(message, "", "", Integer.toString(total));
         return render(message, vote.getServiceName(), vote.getUsername(), Integer.toString(total));
     }
 
-    private String render(String message, String service, String player, String count) {
-        if (message == null) return "";
-        String result = message.replace("{servicename}", service).replace("{service}", service).replace("{SERVICE}", service)
-                .replace("{votes}", count);
-        for (String name : new String[]{"name", "player", "username"}) {
-            result = result.replace("{" + name + "}", player).replace("(" + name + ")", player)
-                    .replace("<" + name + ">", player).replace("[" + name + "]", player);
-        }
-        for (ChatColor color : ChatColor.values()) result = result.replace("{" + color.name() + "}", color.toString());
-        return ChatColor.translateAlternateColorCodes('&', result.replace("{STRIKE}", ChatColor.STRIKETHROUGH.toString()));
+    private static String render(String message, String service, String player, String count) {
+        return VoteTemplate.render(message, service, player, count);
     }
 
     private void sendMessages(CommandSender sender, List<String> lines) {
@@ -1266,22 +1370,12 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
     }
 
     private static final class MaintenanceResult {
-        final Snapshot snapshot;
+        final DB.Snapshot snapshot;
         final String message;
 
-        MaintenanceResult(Snapshot snapshot, String message) {
+        MaintenanceResult(DB.Snapshot snapshot, String message) {
             this.snapshot = snapshot;
             this.message = message;
-        }
-    }
-
-    private static final class Snapshot {
-        final Map<String, DB.Tally> totals;
-        final Collection<DB.PendingVote> pending;
-
-        Snapshot(Map<String, DB.Tally> totals, Collection<DB.PendingVote> pending) {
-            this.totals = totals;
-            this.pending = pending;
         }
     }
 
@@ -1299,6 +1393,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
         boolean retryRelease;
         boolean releaseWasMissing;
         boolean refreshNeeded;
+        volatile String actionToken;
         volatile boolean reservationOwned;
         boolean dispatched;
 
@@ -1307,6 +1402,7 @@ public final class MineageVoteRewards extends JavaPlugin implements Listener {
             this.queued = queued;
             this.savedPlan = row.plan;
             this.next = row.nextAction;
+            this.actionToken = row.actionToken;
             this.uncertain = row.dispatching;
             this.worldRestricted = row.worldRestricted;
             this.restrictionSaved = row.worldRestricted;

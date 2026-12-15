@@ -79,6 +79,7 @@ public class Commands implements CommandExecutor {
             case "broadcast":
                 if (args.length < 2) return usage(sender, ROOT + " broadcast <message>");
                 String message = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+                if (message.trim().isEmpty()) return usage(sender, ROOT + " broadcast <message>");
                 plugin.getServer().broadcastMessage(plugin.formatMessage(message));
                 break;
             default:
@@ -191,7 +192,7 @@ public class Commands implements CommandExecutor {
         String player = MineageVoteRewards.playerName(args[0]);
         if (player == null) return invalidPlayer(sender);
         String service = args.length > 1 ? args[1] : "fakeVote";
-        if (VoteSettings.serviceKey(service).isEmpty()) return error(sender, "Enter a voting service name.");
+        if (!VoteSettings.validServiceName(service)) return error(sender, "Enter a voting service name.");
 
         int lucky = 0;
         if (args.length == 3) {

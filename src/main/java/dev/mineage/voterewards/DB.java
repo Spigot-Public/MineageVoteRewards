@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
@@ -27,7 +28,7 @@ public final class DB {
     // SQLite JDBC 3.7.2's pure-Java fallback shares a process-local file-lock table.
     private static final Object SQLITE_OPERATIONS = new Object();
     private static final String VOTE_COLUMNS = "id,display_name,service,vote_time,address,vote_total,accepted_at,"
-            + "delivery_plan,next_action,dispatching,world_restricted,milestone_eligible";
+            + "delivery_plan,next_action,dispatching,world_restricted,milestone_eligible,action_token";
 
     private final boolean mysql;
     private final Path databaseFile;
@@ -136,8 +137,10 @@ public final class DB {
         // MySQL DDL commits its own transaction. All migration writes below run in one InnoDB transaction.
         useConnection(connection -> {
             createTables(connection);
-            addQueueColumn(connection, "world_restricted", 0);
-            addQueueColumn(connection, "milestone_eligible", 1);
+            addQueueColumn(connection, "world_restricted", "INTEGER NOT NULL DEFAULT 0");
+            addQueueColumn(connection, "milestone_eligible", "INTEGER NOT NULL DEFAULT 1");
+            // A null token identifies an existing reservation made before this upgrade.
+            addQueueColumn(connection, "action_token", "VARCHAR(36) DEFAULT NULL");
             return null;
         });
         write(connection -> {
@@ -161,7 +164,7 @@ public final class DB {
                     + " address TEXT NOT NULL, vote_total INTEGER NOT NULL, accepted_at BIGINT NOT NULL,"
                     + " delivery_plan " + (mysql ? "MEDIUMTEXT" : "TEXT") + ", next_action INTEGER NOT NULL,"
                     + " dispatching INTEGER NOT NULL, world_restricted INTEGER NOT NULL DEFAULT 0,"
-                    + " milestone_eligible INTEGER NOT NULL DEFAULT 1)" + engine);
+                    + " milestone_eligible INTEGER NOT NULL DEFAULT 1, action_token VARCHAR(36) DEFAULT NULL)" + engine);
             statement.execute("CREATE TABLE IF NOT EXISTS " + receiptTable + " (id VARCHAR(36) NOT NULL PRIMARY KEY,"
                     + " player_key VARCHAR(64) NOT NULL, provider_key VARCHAR(128) NOT NULL, accepted_at BIGINT NOT NULL,"
                     + " counted INTEGER NOT NULL" + (mysql ? ", INDEX recent_player (player_key,accepted_at)" : "")
@@ -178,11 +181,11 @@ public final class DB {
         }
     }
 
-    private void addQueueColumn(Connection connection, String name, int defaultValue) throws SQLException {
+    private void addQueueColumn(Connection connection, String name, String definition) throws SQLException {
         if (queueHasColumn(connection, name)) return;
         try (Statement statement = connection.createStatement()) {
             statement.execute("ALTER TABLE " + queueTable + " ADD COLUMN " + name
-                    + " INTEGER NOT NULL DEFAULT " + defaultValue);
+                    + " " + definition);
         } catch (SQLException failure) {
             // Another server may have completed the same additive upgrade first.
             if (!queueHasColumn(connection, name)) throw failure;
@@ -196,18 +199,29 @@ public final class DB {
         }
     }
 
-    public Map<String, Tally> totals() throws SQLException {
+    Snapshot snapshot() throws SQLException {
+        // Read both views of a vote from one database revision. The cache does not use rank order.
         return useConnection(connection -> {
-            Map<String, Tally> totals = new LinkedHashMap<>();
-            try (Statement statement = connection.createStatement();
-                 ResultSet rows = statement.executeQuery("SELECT player_key,display_name,votes,last_voted FROM " + totalsTable
-                         + " ORDER BY votes DESC,player_key ASC")) {
-                while (rows.next()) {
-                    totals.put(rows.getString(1), new Tally(rows.getString(2), rows.getInt(3), rows.getLong(4)));
-                }
-            }
-            return totals;
+            if (mysql) connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            return transaction(connection, db -> new Snapshot(readTotals(db, false), readPending(db)));
         });
+    }
+
+    public Map<String, Tally> totals() throws SQLException {
+        return useConnection(connection -> readTotals(connection, true));
+    }
+
+    private Map<String, Tally> readTotals(Connection connection, boolean ordered) throws SQLException {
+        Map<String, Tally> totals = new LinkedHashMap<>();
+        String order = ordered ? " ORDER BY votes DESC,player_key ASC" : "";
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT player_key,display_name,votes,last_voted FROM "
+                     + totalsTable + order)) {
+            while (rows.next()) {
+                totals.put(rows.getString(1), new Tally(rows.getString(2), rows.getInt(3), rows.getLong(4)));
+            }
+        }
+        return totals;
     }
 
     public List<Tally> top(int limit) throws SQLException {
@@ -224,15 +238,17 @@ public final class DB {
     }
 
     public List<PendingVote> pending() throws SQLException {
-        return useConnection(connection -> {
-            List<PendingVote> pending = new ArrayList<>();
-            try (Statement statement = connection.createStatement();
-                 ResultSet rows = statement.executeQuery("SELECT " + VOTE_COLUMNS + " FROM " + queueTable
-                         + " ORDER BY sequence_no ASC")) {
-                while (rows.next()) pending.add(readVote(rows));
-            }
-            return pending;
-        });
+        return useConnection(this::readPending);
+    }
+
+    private List<PendingVote> readPending(Connection connection) throws SQLException {
+        List<PendingVote> pending = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT " + VOTE_COLUMNS + " FROM " + queueTable
+                     + " ORDER BY sequence_no ASC")) {
+            while (rows.next()) pending.add(readVote(rows));
+        }
+        return pending;
     }
 
     public PendingVote pending(String id) throws SQLException {
@@ -303,45 +319,91 @@ public final class DB {
     }
 
     public void savePlan(String id, String serializedPlan) throws SQLException {
-        Objects.requireNonNull(serializedPlan, "serializedPlan");
-        changeVote(id, "save the plan", "UPDATE " + queueTable + " SET delivery_plan=? WHERE id=?"
-                + " AND delivery_plan IS NULL AND next_action=0 AND dispatching=0", serializedPlan, id);
+        savePlan(id, serializedPlan, null);
     }
 
+    void savePlan(String id, String serializedPlan, String expectedPlayer) throws SQLException {
+        Objects.requireNonNull(serializedPlan, "serializedPlan");
+        String sql = "UPDATE " + queueTable + " SET delivery_plan=? WHERE id=?"
+                + " AND delivery_plan IS NULL AND next_action=0 AND dispatching=0";
+        if (expectedPlayer == null) changeVote(id, "save the plan", sql, serializedPlan, id);
+        else changeVote(id, "save the plan", sql + " AND display_name=?", serializedPlan, id, expectedPlayer);
+    }
+
+    // Legacy calls use an untagged reservation. A tagged reservation can only be released by
+    // its owner, even after an operator retries the very same command on another server.
     public void beginAction(String id, int index) throws SQLException {
         changeVote(id, "begin a reward command", "UPDATE " + queueTable + " SET dispatching=1 WHERE id=?"
                 + " AND delivery_plan IS NOT NULL AND next_action=? AND dispatching=0", id, index);
     }
 
+    String beginAction(String id, int index, String expectedPlan) throws SQLException {
+        String token = UUID.randomUUID().toString();
+        changeVote(id, "begin a reward command", "UPDATE " + queueTable
+                + " SET dispatching=1,action_token=? WHERE id=? AND delivery_plan=? AND next_action=? AND dispatching=0",
+                token, id, expectedPlan, index);
+        return token;
+    }
+
     public void actionDone(String id, int index) throws SQLException {
-        changeVote(id, "record a completed reward command", "UPDATE " + queueTable
-                + " SET dispatching=0,next_action=next_action+1 WHERE id=? AND next_action=? AND dispatching=1", id, index);
+        actionDone(id, index, null);
+    }
+
+    void actionDone(String id, int index, String token) throws SQLException {
+        finishAction(id, index, token, true, "record a completed reward command");
     }
 
     public void actionNotRun(String id, int index) throws SQLException {
-        changeVote(id, "requeue a reward command", "UPDATE " + queueTable
-                + " SET dispatching=0 WHERE id=? AND next_action=? AND dispatching=1", id, index);
+        actionNotRun(id, index, null);
+    }
+
+    void actionNotRun(String id, int index, String token) throws SQLException {
+        finishAction(id, index, token, false, "requeue a reward command");
+    }
+
+    private void finishAction(String id, int index, String token, boolean advance, String operation) throws SQLException {
+        changeVote(id, operation, releaseAction(advance)
+                + " WHERE id=? AND next_action=? AND dispatching=1 AND COALESCE(action_token,'')=?",
+                id, index, text(token));
+    }
+
+    private String releaseAction(boolean advance) {
+        return "UPDATE " + queueTable + " SET dispatching=0,action_token=NULL"
+                + (advance ? ",next_action=next_action+1" : "");
     }
 
     public void resolveAction(String id, boolean skip) throws SQLException {
-        String advance = skip ? ",next_action=next_action+1" : "";
-        changeVote(id, "resolve an uncertain reward command", "UPDATE " + queueTable
-                + " SET dispatching=0" + advance + " WHERE id=? AND dispatching=1", id);
+        changeVote(id, "resolve an uncertain reward command", releaseAction(skip)
+                + " WHERE id=? AND dispatching=1 AND action_token IS NULL", id);
+    }
+
+    void resolveAction(String id, boolean skip, int expectedIndex, String expectedPlan, String expectedToken)
+            throws SQLException {
+        changeVote(id, "resolve an uncertain reward command", releaseAction(skip)
+                + " WHERE id=? AND dispatching=1 AND next_action=? AND delivery_plan=? AND COALESCE(action_token,'')=?",
+                id, expectedIndex, expectedPlan, text(expectedToken));
     }
 
     public void repairAction(String id, int expectedIndex, String newPlan, boolean skip) throws SQLException {
+        repairAction(id, expectedIndex, newPlan, skip, null);
+    }
+
+    void repairAction(String id, int expectedIndex, String newPlan, boolean skip, String expectedPlan)
+            throws SQLException {
         if (expectedIndex < 0 || (!skip && newPlan == null)) {
             throw new IllegalArgumentException("A reward repair requires a valid pending command.");
         }
-        String ready = " WHERE id=? AND delivery_plan IS NOT NULL AND next_action=? AND dispatching=0";
-        if (newPlan == null) {
-            changeVote(id, "skip an unrun reward command", "UPDATE " + queueTable
-                    + " SET next_action=next_action+1" + ready, id, expectedIndex);
-            return;
-        }
-        String progress = skip ? ",next_action=next_action+1" : "";
-        changeVote(id, "repair an unrun reward command", "UPDATE " + queueTable
-                + " SET delivery_plan=?" + progress + ready, newPlan, id, expectedIndex);
+        String sql = "UPDATE " + queueTable + " SET "
+                + (newPlan == null ? "next_action=next_action+1"
+                        : "delivery_plan=?" + (skip ? ",next_action=next_action+1" : ""))
+                + " WHERE id=? AND next_action=? AND dispatching=0 AND delivery_plan ";
+        List<Object> values = new ArrayList<>();
+        if (newPlan != null) values.add(newPlan);
+        values.add(id);
+        values.add(expectedIndex);
+        if (expectedPlan != null) values.add(expectedPlan);
+        changeVote(id, skip ? "skip an unrun reward command" : "repair an unrun reward command",
+                sql + (expectedPlan == null ? "IS NOT NULL" : "=?"), values.toArray());
     }
 
     public void requireAllowedWorld(String id) throws SQLException {
@@ -349,9 +411,26 @@ public final class DB {
                 + " SET world_restricted=1 WHERE id=?", id);
     }
 
+    /** A shutdown can overtake the initial snapshot, before individual reward IDs are available. */
+    void holdBlockedPlayers(Set<String> keys) throws SQLException {
+        if (keys.isEmpty()) return;
+        write(connection -> {
+            for (String key : keys) {
+                execute(connection, "UPDATE " + queueTable
+                        + " SET world_restricted=1 WHERE player_key=? AND world_restricted=0", key);
+            }
+            return null;
+        });
+    }
+
     public void complete(String id) throws SQLException {
         changeVote(id, "complete delivery", "DELETE FROM " + queueTable
                 + " WHERE id=? AND delivery_plan IS NOT NULL AND dispatching=0", id);
+    }
+
+    void complete(String id, int expectedIndex, String expectedPlan) throws SQLException {
+        changeVote(id, "complete delivery", "DELETE FROM " + queueTable
+                + " WHERE id=? AND delivery_plan=? AND next_action=? AND dispatching=0", id, expectedPlan, expectedIndex);
     }
 
     public void setTotal(String player, int amount) throws SQLException {
@@ -575,7 +654,7 @@ public final class DB {
                 rows.getString("vote_time"), rows.getString("address"), rows.getInt("vote_total"),
                 rows.getLong("accepted_at"), rows.getString("delivery_plan"), rows.getInt("next_action"),
                 rows.getInt("dispatching") != 0, rows.getInt("world_restricted") != 0,
-                rows.getInt("milestone_eligible") != 0);
+                rows.getInt("milestone_eligible") != 0, rows.getString("action_token"));
     }
 
     private void saveTally(Connection connection, Tally tally, boolean exists) throws SQLException {
@@ -590,10 +669,10 @@ public final class DB {
 
     private void insertVote(Connection connection, PendingVote vote, long sequence) throws SQLException {
         execute(connection, "INSERT INTO " + queueTable + " (" + VOTE_COLUMNS + ",player_key,sequence_no)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 vote.id, vote.player, vote.service, vote.timestamp, vote.address, vote.total, vote.acceptedAt,
                 vote.plan, vote.nextAction, vote.dispatching ? 1 : 0, vote.worldRestricted ? 1 : 0,
-                vote.milestoneEligible ? 1 : 0, key(vote.player), sequence);
+                vote.milestoneEligible ? 1 : 0, vote.actionToken, key(vote.player), sequence);
     }
 
     private void insertReceipt(Connection connection, String id, String playerKey, String providerKey,
@@ -633,16 +712,24 @@ public final class DB {
         });
     }
 
-    private <T> T write(Transaction<T> transaction) throws SQLException {
-        return useConnection(connection -> {
-            connection.setAutoCommit(false);
+    private <T> T write(Transaction<T> operation) throws SQLException {
+        return useConnection(connection -> transaction(connection, db -> {
+            // Keep compound writes serialized even when two plugin instances use the same database.
+            if (execute(db, "UPDATE " + metadataTable
+                    + " SET write_lock=CASE WHEN write_lock=0 THEN 1 ELSE 0 END WHERE id=1") != 1) {
+                throw new SQLException("Vote storage metadata is missing.");
+            }
+            return operation.run(db);
+        }));
+    }
+
+    private <T> T transaction(Connection connection, Transaction<T> operation) throws SQLException {
+        connection.setAutoCommit(false);
+        for (int attempt = 0; ; attempt++) {
+            boolean committing = false;
             try {
-                // Keep compound writes serialized even when two plugin instances use the same database.
-                if (execute(connection, "UPDATE " + metadataTable
-                        + " SET write_lock=CASE WHEN write_lock=0 THEN 1 ELSE 0 END WHERE id=1") != 1) {
-                    throw new SQLException("Vote storage metadata is missing.");
-                }
-                T result = transaction.run(connection);
+                T result = operation.run(connection);
+                committing = true;
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException failure) {
@@ -650,10 +737,23 @@ public final class DB {
                     connection.rollback();
                 } catch (SQLException rollback) {
                     failure.addSuppressed(rollback);
+                    throw failure;
                 }
-                throw failure;
+                // Opening the SQLite journal can fail transiently after the database has
+                // already opened. Only repeat SQL after a confirmed rollback, never a commit.
+                if (mysql || committing || attempt != 0 || !sqliteOpenFailed(failure)
+                        || Thread.currentThread().isInterrupted()) throw failure;
+                LOG.fine("Retrying a rolled-back SQLite transaction after SQLITE_CANTOPEN.");
             }
-        });
+        }
+    }
+
+    private static boolean sqliteOpenFailed(Exception failure) {
+        if (!(failure instanceof SQLException)) return false;
+        SQLException sql = (SQLException) failure;
+        // SQLite JDBC 3.7.2 reports the symbolic name in the message without a vendor code.
+        return (sql.getErrorCode() & 0xff) == 14 || (sql.getErrorCode() == 0
+                && sql.getMessage() != null && sql.getMessage().startsWith("[SQLITE_CANTOPEN]"));
     }
 
     private <T> T useConnection(Transaction<T> operation) throws SQLException {
@@ -690,9 +790,24 @@ public final class DB {
         Properties options = new Properties();
         options.setProperty("user", text(user));
         options.setProperty("password", text(password));
+        // Older Connector/J releases do not recognize newer server default collations.
+        options.setProperty("characterEncoding", "UTF-8");
         options.setProperty("connectTimeout", "5000");
         options.setProperty("socketTimeout", "10000");
-        return DriverManager.getConnection("jdbc:mysql://" + endpoint + ":" + port + "/" + catalog, options);
+        Connection connection = DriverManager.getConnection("jdbc:mysql://" + endpoint + ":" + port + "/" + catalog, options);
+        try {
+            // 1.8 servers can bundle Connector/J versions that map UTF-8 to three-byte utf8.
+            // Our tables use utf8mb4. Keep supplementary characters intact in provider names.
+            if (connection.getMetaData().getDriverMajorVersion() < 6) {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("SET NAMES utf8mb4");
+                }
+            }
+            return connection;
+        } catch (SQLException failure) {
+            try { connection.close(); } catch (SQLException close) { failure.addSuppressed(close); }
+            throw failure;
+        }
     }
 
     private void createMysqlDatabaseIfMissing() throws SQLException {
@@ -773,6 +888,16 @@ public final class DB {
         T run(Connection connection) throws SQLException;
     }
 
+    static final class Snapshot {
+        final Map<String, Tally> totals;
+        final List<PendingVote> pending;
+
+        private Snapshot(Map<String, Tally> totals, List<PendingVote> pending) {
+            this.totals = totals;
+            this.pending = pending;
+        }
+    }
+
     public static final class Tally {
         public final String player;
         public final int votes;
@@ -798,6 +923,7 @@ public final class DB {
         public final boolean dispatching;
         public final boolean worldRestricted;
         public final boolean milestoneEligible;
+        final String actionToken;
 
         public PendingVote(String id, String player, String service, String timestamp, String address, int total,
                            long acceptedAt, String plan, int nextAction, boolean dispatching) {
@@ -807,6 +933,13 @@ public final class DB {
         public PendingVote(String id, String player, String service, String timestamp, String address, int total,
                            long acceptedAt, String plan, int nextAction, boolean dispatching, boolean worldRestricted,
                            boolean milestoneEligible) {
+            this(id, player, service, timestamp, address, total, acceptedAt, plan, nextAction, dispatching,
+                    worldRestricted, milestoneEligible, null);
+        }
+
+        private PendingVote(String id, String player, String service, String timestamp, String address, int total,
+                            long acceptedAt, String plan, int nextAction, boolean dispatching, boolean worldRestricted,
+                            boolean milestoneEligible, String actionToken) {
             this.id = id;
             this.player = player;
             this.service = service;
@@ -819,6 +952,7 @@ public final class DB {
             this.dispatching = dispatching;
             this.worldRestricted = worldRestricted;
             this.milestoneEligible = milestoneEligible;
+            this.actionToken = actionToken;
         }
     }
 

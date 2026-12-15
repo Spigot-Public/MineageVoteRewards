@@ -5,6 +5,7 @@ import org.bukkit.plugin.Plugin;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -34,25 +35,31 @@ final class BundledExpansion {
         Path target = folder.resolve(FILE_NAME);
         try {
             Files.createDirectories(folder);
-            if (!installCurrent(plugin, target)) return;
             boolean hasGaListener = plugin.getServer().getPluginManager().getPlugin("GAListener") != null;
+            if (!installCurrent(plugin, target, hasGaListener)) return;
+            Path activeName = target.toRealPath().getFileName();
             try (DirectoryStream<Path> expansions = Files.newDirectoryStream(folder, "*.jar")) {
                 for (Path candidate : expansions) {
-                    if (!candidate.equals(target) && Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!candidate.getFileName().equals(activeName)) {
                         retireCopy(plugin, candidate, hasGaListener);
                     }
                 }
             }
-        } catch (IOException | SecurityException failure) {
+        } catch (IOException | DirectoryIteratorException | SecurityException failure) {
             plugin.getLogger().log(Level.WARNING, "Could not install the bundled PlaceholderAPI expansion.", failure);
         }
     }
 
-    private static boolean installCurrent(MineageVoteRewards plugin, Path target) throws IOException {
+    private static boolean installCurrent(MineageVoteRewards plugin, Path target, boolean hasGaListener) throws IOException {
         boolean exists = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
-        if (exists && !isMineageExpansion(target)) {
-            plugin.getLogger().warning(FILE_NAME + " is already in the expansions folder and could not be identified as a MineageVoteRewards expansion.");
-            return false;
+        if (exists) {
+            if (!isManagedExpansion(target, hasGaListener)) {
+                plugin.getLogger().warning(FILE_NAME + " is occupied by another file. Leaving it unchanged.");
+                return false;
+            }
+            // A case-insensitive filesystem can resolve .JAR, but PlaceholderAPI scans only .jar.
+            Path name = target.toRealPath().getFileName();
+            if (!FILE_NAME.equals(name.toString())) replace(target.resolveSibling(name), target);
         }
 
         try (InputStream resource = plugin.getResource("bundled/" + FILE_NAME)) {
@@ -63,11 +70,8 @@ final class BundledExpansion {
                 if (!isMineageExpansion(staged)) throw new IOException("The bundled expansion JAR is invalid.");
                 if (exists && Files.size(target) == Files.size(staged)
                         && Arrays.equals(Files.readAllBytes(target), Files.readAllBytes(staged))) return true;
-                try {
-                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException unavailable) {
-                    Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+                if (exists) archive(plugin, target, true);
+                replace(staged, target);
                 plugin.getLogger().info((exists ? "Updated " : "Installed ") + FILE_NAME + " for PlaceholderAPI.");
                 return true;
             } finally {
@@ -76,8 +80,20 @@ final class BundledExpansion {
         }
     }
 
+    private static void replace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException unavailable) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static boolean isManagedExpansion(Path file, boolean hasGaListener) throws IOException {
+        return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                && (isMineageExpansion(file) || (!hasGaListener && isKnownGaListenerExpansion(file)));
+    }
+
     private static boolean isMineageExpansion(Path file) throws IOException {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
         try (ZipFile archive = new ZipFile(file.toFile())) {
             return archive.getEntry(EXPANSION_CLASS) != null && archive.getEntry("plugin.yml") == null;
         } catch (ZipException invalid) {
@@ -87,21 +103,26 @@ final class BundledExpansion {
 
     private static void retireCopy(MineageVoteRewards plugin, Path file, boolean hasGaListener) {
         try {
-            if (!isMineageExpansion(file) && (hasGaListener || !isKnownGaListenerExpansion(file))) return;
-
-            Path backups = plugin.getDataFolder().toPath().resolve("expansion-backups");
-            Files.createDirectories(backups);
-            Path backup = Files.createTempDirectory(backups, "previous-");
-            try {
-                Files.move(file, backup.resolve(file.getFileName()));
-            } catch (IOException failure) {
-                Files.deleteIfExists(backup);
-                throw failure;
-            }
-            plugin.getLogger().info("Archived previous PlaceholderAPI expansion " + file.getFileName() + ".");
+            if (isManagedExpansion(file, hasGaListener)) archive(plugin, file, false);
         } catch (IOException | SecurityException failure) {
             plugin.getLogger().log(Level.WARNING, "Could not move aside expansion " + file.getFileName() + ".", failure);
         }
+    }
+
+    private static void archive(MineageVoteRewards plugin, Path file, boolean keepActive) throws IOException {
+        Path backups = plugin.getDataFolder().toPath().resolve("expansion-backups");
+        Files.createDirectories(backups);
+        Path backup = Files.createTempDirectory(backups, "previous-");
+        Path destination = backup.resolve(file.getFileName());
+        try {
+            // Keep the current JAR in place until its replacement is ready to move into position.
+            if (keepActive) Files.copy(file, destination);
+            else Files.move(file, destination);
+        } catch (IOException failure) {
+            Files.deleteIfExists(backup);
+            throw failure;
+        }
+        plugin.getLogger().info("Archived previous PlaceholderAPI expansion " + file.getFileName() + ".");
     }
 
     private static boolean isKnownGaListenerExpansion(Path file) throws IOException {

@@ -30,6 +30,10 @@ final class DeliveryPlan {
         this.broadcasts = Collections.unmodifiableList(new ArrayList<>(broadcasts));
     }
 
+    boolean isMessageOnly() {
+        return commands.isEmpty() && !playerMessages.isEmpty();
+    }
+
     DeliveryPlan replaceCommand(int index, String replacement) {
         if (index < 0 || index >= commands.size()) {
             throw new IllegalArgumentException("There is no reward command at the saved checkpoint");

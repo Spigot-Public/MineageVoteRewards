@@ -13,7 +13,7 @@ public final class VoteAPI {
 
     public static int getVoteTotal(String name) {
         MineageVoteRewards plugin = MineageVoteRewards.p;
-        return plugin == null ? 0 : plugin.voteTotal(name);
+        return plugin == null || !plugin.isVoteStoreReady() ? 0 : plugin.voteTotal(name);
     }
 
     public static int getVoteTotal(Player player) {
@@ -22,7 +22,7 @@ public final class VoteAPI {
 
     public static long getLastVoteTime(String name) {
         MineageVoteRewards plugin = MineageVoteRewards.p;
-        return plugin == null ? 0L : plugin.lastVoted(name);
+        return plugin == null || !plugin.isVoteStoreReady() ? 0L : plugin.lastVoted(name);
     }
 
     public static long getLastVoteTime(Player player) {

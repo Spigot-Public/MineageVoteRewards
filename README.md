@@ -28,13 +28,15 @@ You can set `NUVOTIFIER_JAR` to an existing copy of the official 2.7.3 JAR. It m
 
 ## Installation and upgrades
 
-On startup, the plugin replaces an older installed copy of its expansion and archives recognized copies under previous filenames in `plugins/MineageVoteRewards/expansion-backups/`. An existing GAListener installation keeps its expansion. Servers that hot-load plugins should restart for the updated expansion to load.
+On startup, the plugin backs up changed copies of its expansion before replacement and archives recognized copies with older filenames in `plugins/MineageVoteRewards/expansion-backups/`. An existing GAListener installation keeps its expansion. Servers that hot-load plugins should restart for the updated expansion to load.
 
 Install NuVotifier and place `MineageVoteRewards.jar` in `plugins/` before starting the server. When upgrading, stop the server to replace the plugin JAR and back up the existing database. Keep the `plugins/MineageVoteRewards/` folder and its config. The first start imports legacy `GALTotals` and `GALQueue` into dedicated tables in the configured database, using the same prefix. Legacy tables are retained. When SQLite has multiple historical totals for the same capitalization-insensitive username, migration keeps the highest score and the latest known vote time. Legacy queued votes are counted once during import because the older version counted them on delivery. The upgraded plugin records new votes when storage accepts them, even when their rewards are waiting for login.
 
 The plugin saves incoming votes to `vote-inbox/` before sending them to SQL. Back up that folder with the database. A restart during an outage preserves the inbox and resumes writing when the configured database is available again. Inbox entries stay associated with their original database. Votes are deduplicated within the configured window even after a restart. When a total is already at the integer limit, the base and applicable lucky rewards can still run. The total stays capped and its last milestone does not repeat.
 
-An invalid config reload keeps the current settings. An invalid or unavailable database is reported in the console. For MySQL, the configured account needs permission to create and write tables. If the named database does not exist, create it first or grant the account permission to create it.
+During an upgrade, the plugin adds a nullable `action_token` column to the queue. An interrupted action stays pending until you check the outcome and choose `resolve`. Stop all servers that share the queue before upgrading them together. For a message-only reward, the message is a tracked action and waits for a recipient even if offline commands are allowed or an administrator uses `forcequeue`.
+
+An invalid config reload keeps the current settings. Check the console for misspelled settings, duplicate message keys, or invalid values. If votes arrive during a database change, let the original inbox drain before retrying the reload. A pending command for one database cannot reset a different database. An invalid or unavailable database is reported in the console. For MySQL, the configured account needs permission to create and write tables and to alter the queue table during an upgrade. If the named database does not exist, create it first or grant the account permission to create it.
 
 ## Commands
 

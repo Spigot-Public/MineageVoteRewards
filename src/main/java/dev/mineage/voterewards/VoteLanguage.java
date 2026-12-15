@@ -10,7 +10,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,10 +33,7 @@ final class VoteLanguage {
         Path file = plugin.getDataFolder().toPath().resolve(FILE_NAME);
         try {
             if (Files.notExists(file)) plugin.saveResource(FILE_NAME, false);
-            YamlConfiguration configured = new YamlConfiguration();
-            try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-                configured.load(reader);
-            }
+            YamlConfiguration configured = VoteYaml.load(file, FILE_NAME, '.', null, null);
             for (String key : defaults.getKeys(true)) {
                 Object value = configured.get(key);
                 if (value == null) continue;
@@ -49,7 +45,7 @@ final class VoteLanguage {
             }
             configured.setDefaults(defaults);
             return new VoteLanguage(configured);
-        } catch (IOException | InvalidConfigurationException failure) {
+        } catch (IOException | InvalidConfigurationException | IllegalArgumentException failure) {
             String reason = "Could not read " + FILE_NAME + ". " + failure.getMessage();
             if (!useDefaultsOnFailure) throw new InvalidConfigurationException(reason, failure);
             plugin.getLogger().warning(reason + "\nUsing bundled language messages.");

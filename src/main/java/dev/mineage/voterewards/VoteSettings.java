@@ -3,38 +3,34 @@ package dev.mineage.voterewards;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
-import org.yaml.snakeyaml.error.Mark;
-import org.yaml.snakeyaml.error.MarkedYAMLException;
-import org.yaml.snakeyaml.error.YAMLException;
-import org.yaml.snakeyaml.nodes.MappingNode;
-import org.yaml.snakeyaml.nodes.Node;
-import org.yaml.snakeyaml.nodes.NodeTuple;
-import org.yaml.snakeyaml.nodes.ScalarNode;
-import org.yaml.snakeyaml.nodes.SequenceNode;
-import org.yaml.snakeyaml.nodes.Tag;
 
 import java.io.IOException;
-import java.io.StringReader;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 final class VoteSettings {
+    private static final String SERVICE_CHARACTERS = "A-Za-z0-9._-";
+    private static final Pattern SERVICE_CHARACTER = Pattern.compile("[" + SERVICE_CHARACTERS + "]");
+    private static final Pattern NON_SERVICE_CHARACTER = Pattern.compile("[^" + SERVICE_CHARACTERS + "]");
     private static final String OPTIONAL_PASSWORD = "settings/dbPass";
+    private static final Set<String> CONFIG_KEYS = new HashSet<>(Arrays.asList(
+            "settings", "services", "perms", "luckyvotes", "cumulative", "blocked",
+            "votemessage", "remindmessage", "joinmessage", "rewardheader", "rewardfooter",
+            "rewardformat", "votetopheader", "votetopformat"
+    ));
+    private static final Set<String> REWARD_KEYS = new HashSet<>(Arrays.asList(
+            "playermessage", "broadcast", "commands", "rewardmessage"
+    ));
     private static final Set<String> SETTING_NAMES = new HashSet<>(Arrays.asList(
             "onlineonly", "luckyvote", "permvote", "cumulative", "broadcastqueue", "broadcastoffline",
             "broadcastrecent", "votecommand", "rewardcommand", "joinmessage", "voteremind", "logfile",
@@ -138,26 +134,7 @@ final class VoteSettings {
     }
 
     static VoteSettings load(Path file) throws IOException, InvalidConfigurationException {
-        String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(Files.readAllBytes(file))).toString();
-        Node root;
-        try {
-            root = new Yaml().compose(new StringReader(text));
-        } catch (YAMLException error) {
-            throw invalidYaml(error);
-        }
-        if (!(root instanceof MappingNode)) throw invalid("config.yml", "a non-empty YAML mapping");
-        Set<Node> visited = Collections.newSetFromMap(new IdentityHashMap<Node, Boolean>());
-        Set<Node> active = Collections.newSetFromMap(new IdentityHashMap<Node, Boolean>());
-        validate(root, "", visited, active, new IntegerKeyReader());
-        YamlConfiguration yaml = new YamlConfiguration();
-        yaml.options().pathSeparator('/');
-        try {
-            yaml.loadFromString(text);
-        } catch (InvalidConfigurationException error) {
-            throw invalidYaml(error.getCause());
-        }
-        if (yaml.getKeys(false).isEmpty()) throw invalid("config.yml", "a non-empty YAML mapping");
-        return new VoteSettings(yaml);
+        return new VoteSettings(VoteYaml.load(file, "config.yml", '/', OPTIONAL_PASSWORD, CONFIG_KEYS));
     }
 
     DB open(Path dataFolder) {
@@ -171,7 +148,12 @@ final class VoteSettings {
     }
 
     static String serviceKey(String name) {
-        return name == null ? "" : name.replaceAll("[^A-Za-z0-9._-]", "").toLowerCase(Locale.ROOT);
+        return name == null ? "" : NON_SERVICE_CHARACTER.matcher(name).replaceAll("").toLowerCase(Locale.ROOT);
+    }
+
+    static boolean validServiceName(String name) {
+        return name != null && name.length() <= 128 && name.indexOf('|') < 0
+                && SERVICE_CHARACTER.matcher(name).find() && name.chars().noneMatch(Character::isISOControl);
     }
 
     private static Map<String, MineageVote> namedRewards(ConfigurationSection root, String key, boolean service) {
@@ -180,7 +162,7 @@ final class VoteSettings {
         if (section != null) {
             for (String name : section.getKeys(false)) {
                 String identity = service ? serviceKey(name) : name.toLowerCase(Locale.ROOT);
-                if (identity.isEmpty() || (!service && !identity.matches("[a-z0-9_.-]+"))) {
+                if (service ? !validServiceName(name) : !identity.matches("[a-z0-9_.-]+")) {
                     throw invalid(key + "/" + name, "a valid rule name");
                 }
                 if (rules.containsKey(identity)) throw invalid(key + "/" + name, "a unique rule name");
@@ -214,6 +196,11 @@ final class VoteSettings {
 
     private static MineageVote reward(ConfigurationSection section, String key) {
         ConfigurationSection rule = mapping(section, key);
+        for (String field : rule.getKeys(false)) {
+            if (!REWARD_KEYS.contains(field)) {
+                throw new IllegalArgumentException("Unknown reward field: " + label(rule, field));
+            }
+        }
         List<String> commands = textList(rule, "commands");
         for (int index = 0; index < commands.size(); index++) {
             String command = commands.get(index);
@@ -274,54 +261,5 @@ final class VoteSettings {
 
     private static IllegalArgumentException invalid(String key, String description) {
         return new IllegalArgumentException(key + " must be " + description);
-    }
-
-    private static IllegalArgumentException invalidYaml(Throwable error) {
-        // A parser diagnostic can include the original line and disclose database credentials.
-        Mark mark = error instanceof MarkedYAMLException ? ((MarkedYAMLException) error).getProblemMark() : null;
-        String location = mark == null ? "" : " at line " + (mark.getLine() + 1)
-                + ", column " + (mark.getColumn() + 1);
-        return new IllegalArgumentException("Invalid YAML in config.yml" + location + ".");
-    }
-
-    private static void validate(Node node, String location, Set<Node> visited, Set<Node> active,
-                                 IntegerKeyReader integerKeys) {
-        if (Tag.NULL.equals(node.getTag())) {
-            if (OPTIONAL_PASSWORD.equals(location)) return;
-            throw invalid(location, "an explicit value");
-        }
-        if (active.contains(node)) throw invalid(location, "a non-recursive YAML value");
-        if (!visited.add(node)) return;
-        active.add(node);
-        if (node instanceof MappingNode) {
-            Set<String> keys = new HashSet<>();
-            for (NodeTuple tuple : ((MappingNode) node).getValue()) {
-                Node key = tuple.getKeyNode();
-                if (!(key instanceof ScalarNode) || Tag.NULL.equals(key.getTag())) throw invalid(location, "named YAML keys");
-                String name = ((ScalarNode) key).getValue();
-                String child = location.isEmpty() ? name : location + "/" + name;
-                if (name.isEmpty() || name.indexOf('/') >= 0) throw invalid(child, "a single YAML key");
-                if (!keys.add(integerKeys.name(key, name, child))) throw invalid(child, "a unique YAML key");
-                validate(tuple.getValueNode(), child, visited, active, integerKeys);
-            }
-        } else if (node instanceof SequenceNode) {
-            int index = 0;
-            for (Node child : ((SequenceNode) node).getValue()) {
-                validate(child, location + "[" + index++ + "]", visited, active, integerKeys);
-            }
-        }
-        active.remove(node);
-    }
-
-    private static final class IntegerKeyReader extends SafeConstructor {
-        String name(Node key, String spelling, String location) {
-            if (!Tag.INT.equals(key.getTag())) return spelling;
-            try {
-                // Bukkit turns parsed map keys into strings, so plain 01 and quoted '1' collide.
-                return yamlConstructors.get(Tag.INT).construct(key).toString();
-            } catch (IllegalArgumentException | YAMLException error) {
-                throw invalid(location, "a valid YAML integer key");
-            }
-        }
     }
 }
