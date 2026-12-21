@@ -112,7 +112,7 @@ luckyvotes:
     broadcast: '&8[&3Vote&8] &a{username} &fwas extremely lucky and won 1 Creeper Spawner'
     playermessage: '&8[&3!&8] &aYou were extremely lucky and received 1 Creeper Spawner'
     commands:
-      - '/ss give {username} creeper 1'
+      - '/stacker give {username} spawner creeper 1'
 
 
 #  The first matching permission rule replaces the base reward for an online voter. Permission: mineagevoterewards.double
@@ -145,7 +145,7 @@ cumulative:
     playermessage: '&8[&3!&8] &aThanks for voting 15 times'
     rewardmessage: ''
     commands:
-      - '/ss give {username} cow 1'
+      - '/stacker give {username} spawner cow 1'
 
 
 #  This will disable rewards from being given in a specific world and players will be given them when they leave these worlds.
